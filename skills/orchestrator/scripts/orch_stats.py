@@ -162,7 +162,7 @@ def cmd_record(meta_path: str, runner: str, resumed: bool, db_path: Optional[Pat
     except (TypeError, ValueError):
         duration = None
     turns = _opt_int(data.get("num_turns"))
-    session_id = data.get("conversation_id") or data.get("session_id") or ""
+    session_id = str(data.get("conversation_id") or data.get("session_id") or "").strip()
     tokens_is_delta = 1 if runner in ("agy", "claude") else 0
 
     conn = connect(db_path)
@@ -217,9 +217,11 @@ def cmd_summary(limit: int, db_path: Optional[Path] = None):
         print(f"No metrics yet at {target}")
         return
     with connect(target) as conn:
-        # claude reports per-invocation deltas; agy stores incremental deltas (tokens_is_delta=1)
-        # while remaining backward-compatible with pre-fix cumulative rows (tokens_is_delta=0);
-        # codex (gpt) reports cumulative token usage per session_id across resumes (take MAX).
+        # claude always reports per-invocation deltas (SUM even on legacy rows).
+        # For all other runners (agy, gpt, etc.):
+        # - rows with tokens_is_delta=0 and non-empty session_id report cumulative session totals (take MAX per session);
+        # - rows with tokens_is_delta=1 report incremental deltas (SUM);
+        # - rows with empty/NULL session_id get unique sid_key ('__row_' || id) so each row is summed individually.
         rows = conn.execute(
             """
             WITH run_agg AS (
@@ -234,34 +236,30 @@ def cmd_summary(limit: int, db_path: Optional[Path] = None):
             ),
             sess_tok AS (
                 SELECT runner,
-                       CASE WHEN session_id IS NOT NULL AND session_id != '' THEN session_id ELSE '__row_' || id END AS sid_key,
+                       CASE WHEN session_id IS NOT NULL AND TRIM(session_id) != '' THEN TRIM(session_id) ELSE '__row_' || id END AS sid_key,
                        CASE
                            WHEN runner = 'claude' THEN SUM(COALESCE(input_tokens, 0))
-                           WHEN runner = 'agy' THEN
+                           ELSE
                                COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(input_tokens, 0) END), 0)
                                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(input_tokens, 0) ELSE 0 END), 0)
-                           ELSE MAX(COALESCE(input_tokens, 0))
                        END AS in_tok,
                        CASE
                            WHEN runner = 'claude' THEN SUM(COALESCE(cache_read_tokens, 0))
-                           WHEN runner = 'agy' THEN
+                           ELSE
                                COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(cache_read_tokens, 0) END), 0)
                                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(cache_read_tokens, 0) ELSE 0 END), 0)
-                           ELSE MAX(COALESCE(cache_read_tokens, 0))
                        END AS cache_tok,
                        CASE
                            WHEN runner = 'claude' THEN SUM(COALESCE(output_tokens, 0))
-                           WHEN runner = 'agy' THEN
+                           ELSE
                                COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(output_tokens, 0) END), 0)
                                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(output_tokens, 0) ELSE 0 END), 0)
-                           ELSE MAX(COALESCE(output_tokens, 0))
                        END AS out_tok,
                        CASE
                            WHEN runner = 'claude' THEN SUM(COALESCE(total_tokens, 0))
-                           WHEN runner = 'agy' THEN
+                           ELSE
                                COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(total_tokens, 0) END), 0)
                                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(total_tokens, 0) ELSE 0 END), 0)
-                           ELSE MAX(COALESCE(total_tokens, 0))
                        END AS tot_tok
                 FROM runs
                 GROUP BY runner, sid_key

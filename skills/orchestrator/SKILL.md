@@ -59,3 +59,20 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 - **统一重试与阻塞规则**：**同一根因最多自动修复 2 轮**；第 2 轮复审仍有该根因真 P0 立即暂停上报用户。**`BLOCKED`（环境/权限/依赖/容器受阻）不消耗修复预算**，暂停并上报具体阻塞原因与解除条件；仅剩低 ROI 项直接放行。
 - **主控直改边界**：不涉及业务语义的轻量收口（日志、命名、文案、简单判空）主控可在 worktree 内直改并验证；涉及业务语义变更或预计多轮修改必须收回编排闭环。
 - **主控上下文保护与双输出**：主控只做 1~2 次点查定位，大文件/全仓调用链/查库/翻日志一律外派 `researcher`（收 ≤15 行结论）。编码清单与验收报告写盘，终端分别 ≤20 行 / ≤15 行（P0/P1 置顶带编号与 `文件:行号`）；构测日志一律重定向落盘，成功看末尾、失败只 grep 错误。
+
+## 五、可选切片模式（Slice Mode，供外层接力控制器按需启用）
+
+仅当外层接力控制器（如 `/flow deliver`）经 `run_agy.sh` 显式要求切片模式时生效；单窗口独立使用本协议时行为 **100% 不变**。
+
+- **单切片预算**：默认每切片推进 **1~2 个波次或 ≤4 个批次**（先到为准；≤4 批的小需求在单切片内完成并直接返回 `DONE`，零额外拆分）。
+- **无头零挂起纪律**：无头执行期间**严禁**中途暂停等待交互式聊天回复。若遇 Plan 拆批/范围歧义、契约冲突、同根因 2 轮修复未收敛、无合法备选或高危/环境阻塞，将精确现场、报告路径与待决问题写入 `/tmp/orch-<id>/STATE.md` 后**立即退出**并返回 `FUSE` 或 `BLOCKED`，交由外层交互主控处理人工问答。
+- **切片收口与 `HANDOFF` 块**：完成本片批次 `land` 并同步 `STATE.md`（已完成/剩余批次、已落地 SHA 与下一切片目标）后干净退出，在回复末尾输出 ≤12 行固定 `HANDOFF` 块（详情见 `references/ops.md`）：
+
+```text
+HANDOFF_STATUS: CONTINUE | DONE | FUSE | BLOCKED
+LANDED_SHA: <sha>
+COMPLETED_BATCHES: <comma-list>
+REMAINING_BATCHES: <comma-list or none>
+NEXT_SLICE: <wave/stage or none>
+BLOCKER_OR_FUSE: <none | exact question or blocker>
+```

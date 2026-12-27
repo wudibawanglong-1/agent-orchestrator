@@ -36,3 +36,14 @@
 - 默认落盘 `${ORCH_METRICS_DB:-$HOME/.local/share/agent-orch/metrics.sqlite}`，由 `run_agy.sh` / `run_gpt.sh` 自动调用 `STATS_BIN` 写入（首次使用默认路径且新库不存在时，自动从 `/tmp/orch-metrics.sqlite` 单次拷贝迁移历史记录，保留旧库只读兼容）。
 - 查看汇总：`python3 ~/.agents/skills/orchestrator/scripts/orch_stats.py summary`
 - 清空统计：`python3 ~/.agents/skills/orchestrator/scripts/orch_stats.py clear`
+
+## 四、切片接力模式（Slice Mode）调用与退出契约
+
+供外层接力控制器（如 `/flow deliver`）对长任务分段执行，每片启动于 0% 历史上下文：
+
+- **切片拉起**：使用 `~/.agents/skills/agy/scripts/run_agy.sh --mode accept-edits --cwd "<main_repo>" --prompt-file <slice_card>`，在提示词中传入冻结 `impl.md` 路径、`/tmp/orch-<id>/STATE.md` 与单切片预算（默认 `≤2 waves` 或 `≤4 batches`），并要求以 ≤12 行 `HANDOFF` 块收尾。
+- **`HANDOFF_STATUS` 语义**：
+  - `CONTINUE`：本片已完成批次均已 `land`、无残留孤儿 worktree，`STATE.md` 已更新 `LANDED_SHA`、`COMPLETED_BATCHES`、`REMAINING_BATCHES` 与 `NEXT_SLICE`，外层可直接拉起下一新切片。
+  - `DONE`：全部编码批次已 `land`（且按要求 push），外层进入收尾验收与交付验证切片。
+  - `FUSE`：遇 Plan 拆批歧义、契约/范围冲突、同根因 2 轮未收敛或高危操作确认，已将精确问题与报告路径落盘 `STATE.md`，立即退出交外层向用户询问。
+  - `BLOCKED`：遇环境/权限/依赖/额度受阻，保留 worktree 现场路径于 `STATE.md` 后立即退出（不消耗修复轮次）。
