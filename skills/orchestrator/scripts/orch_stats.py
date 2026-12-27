@@ -14,11 +14,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Optional
 
 DEFAULT_DB_PATH = Path.home() / ".local/share/agent-orch/metrics.sqlite"
 LEGACY_DB_PATH = Path("/tmp/orch-metrics.sqlite")
 _ENV_DB = os.environ.get("ORCH_METRICS_DB", "").strip()
-DB_PATH = Path(_ENV_DB) if _ENV_DB else DEFAULT_DB_PATH
+DB_PATH = Path(_ENV_DB).expanduser() if _ENV_DB else DEFAULT_DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -38,23 +39,49 @@ CREATE TABLE IF NOT EXISTS runs (
     output_tokens INTEGER,
     total_tokens INTEGER,
     worktree_used INTEGER DEFAULT 0,
-    cwd TEXT
+    cwd TEXT,
+    tokens_is_delta INTEGER DEFAULT 0
 );
 """
 
 
-def ensure_migrated() -> None:
+def resolve_db_path(db_path: Optional[Path] = None) -> Path:
+    if db_path is not None:
+        return Path(db_path).expanduser()
+    env_db = os.environ.get("ORCH_METRICS_DB", "").strip()
+    if env_db:
+        return Path(env_db).expanduser()
+    return DB_PATH
+
+
+def _opt_int(val) -> Optional[int]:
+    if val in (None, ""):
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def ensure_migrated(db_path: Optional[Path] = None) -> Path:
     """Create parent directory and perform a one-time locked copy from legacy /tmp DB."""
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if _ENV_DB or DB_PATH.exists() or not LEGACY_DB_PATH.is_file():
-        return
-    lock_path = DB_PATH.parent / ".migrate.lock"
+    target = resolve_db_path(db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if (
+        db_path is not None
+        or os.environ.get("ORCH_METRICS_DB", "").strip()
+        or target != DEFAULT_DB_PATH
+        or target.exists()
+        or not LEGACY_DB_PATH.is_file()
+    ):
+        return target
+    lock_path = target.parent / ".migrate.lock"
     with lock_path.open("a+", encoding="utf-8") as lk:
         fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
         try:
-            if DB_PATH.exists() or not LEGACY_DB_PATH.is_file():
-                return
-            fd, tmp_name = tempfile.mkstemp(dir=str(DB_PATH.parent), prefix=".metrics-migrate.", suffix=".sqlite")
+            if target.exists() or not LEGACY_DB_PATH.is_file():
+                return target
+            fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".metrics-migrate.", suffix=".sqlite")
             os.close(fd)
             tmp_path = Path(tmp_name)
             try:
@@ -65,52 +92,96 @@ def ensure_migrated() -> None:
                 finally:
                     dst.close()
                     src.close()
-                os.replace(tmp_path, DB_PATH)
+                os.replace(tmp_path, target)
             except Exception:
                 tmp_path.unlink(missing_ok=True)
                 try:
                     shutil.copy2(LEGACY_DB_PATH, tmp_path)
-                    os.replace(tmp_path, DB_PATH)
+                    os.replace(tmp_path, target)
                 except Exception:
                     tmp_path.unlink(missing_ok=True)
         finally:
             fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+    return target
 
 
-def connect():
-    ensure_migrated()
-    conn = sqlite3.connect(str(DB_PATH), timeout=5.0)
+def connect(db_path: Optional[Path] = None):
+    target = ensure_migrated(db_path)
+    conn = sqlite3.connect(str(target), timeout=5.0)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute(SCHEMA)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    if "tokens_is_delta" not in cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN tokens_is_delta INTEGER DEFAULT 0")
     return conn
 
 
-def cmd_record(meta_path: str, runner: str, resumed: bool):
+def _prev_agy_cumulative(conn: sqlite3.Connection, session_id: str) -> tuple:
+    """Return prior cumulative token totals for an AGY session across legacy + delta rows."""
+    row = conn.execute(
+        """
+        SELECT
+            COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(input_tokens, 0) END), 0)
+                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(input_tokens, 0) ELSE 0 END), 0),
+            COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(cache_read_tokens, 0) END), 0)
+                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(cache_read_tokens, 0) ELSE 0 END), 0),
+            COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(output_tokens, 0) END), 0)
+                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(output_tokens, 0) ELSE 0 END), 0),
+            COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(total_tokens, 0) END), 0)
+                + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(total_tokens, 0) ELSE 0 END), 0)
+        FROM runs
+        WHERE runner = 'agy' AND session_id = ?
+        """,
+        (session_id,),
+    ).fetchone()
+    return row if row else (0, 0, 0, 0)
+
+
+def _delta_or_none(current: Optional[int], previous: int) -> Optional[int]:
+    if current is None:
+        return None
+    return max(0, current - previous)
+
+
+def cmd_record(meta_path: str, runner: str, resumed: bool, db_path: Optional[Path] = None):
     data = json.loads(Path(meta_path).read_text(encoding="utf-8"))
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-    in_tok = usage.get("input_tokens")
-    cache_tok = usage.get("cache_read_tokens")
-    out_tok = usage.get("output_tokens")
-    tot_tok = usage.get("total_tokens") or data.get("tokens_used")
+    in_tok = _opt_int(usage.get("input_tokens"))
+    cache_tok = _opt_int(usage.get("cache_read_tokens"))
+    out_tok = _opt_int(usage.get("output_tokens"))
+    raw_tot = usage.get("total_tokens")
+    if raw_tot is None:
+        raw_tot = data.get("tokens_used")
+    tot_tok = _opt_int(raw_tot)
+    if tot_tok is None and (in_tok is not None or out_tok is not None):
+        tot_tok = (in_tok or 0) + (out_tok or 0)
+
     duration = data.get("duration_seconds")
     try:
         duration = float(duration) if duration not in (None, "") else None
     except (TypeError, ValueError):
         duration = None
-    turns = data.get("num_turns")
-    try:
-        turns = int(turns) if turns not in (None, "") else None
-    except (TypeError, ValueError):
-        turns = None
+    turns = _opt_int(data.get("num_turns"))
+    session_id = data.get("conversation_id") or data.get("session_id") or ""
+    tokens_is_delta = 1 if runner in ("agy", "claude") else 0
 
-    with connect() as conn:
+    conn = connect(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if runner == "agy" and resumed and session_id:
+            prev_in, prev_cache, prev_out, prev_tot = _prev_agy_cumulative(conn, session_id)
+            in_tok = _delta_or_none(in_tok, prev_in)
+            cache_tok = _delta_or_none(cache_tok, prev_cache)
+            out_tok = _delta_or_none(out_tok, prev_out)
+            tot_tok = _delta_or_none(tot_tok, prev_tot)
+
         conn.execute(
             """
             INSERT INTO runs (
                 ts, runner, model, effort_or_mode, exit_code, status, session_id,
                 resumed, duration_seconds, num_turns, input_tokens, cache_read_tokens,
-                output_tokens, total_tokens, worktree_used, cwd
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                output_tokens, total_tokens, worktree_used, cwd, tokens_is_delta
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 int(time.time()),
@@ -119,7 +190,7 @@ def cmd_record(meta_path: str, runner: str, resumed: bool):
                 data.get("mode") or data.get("effort"),
                 data.get("exit"),
                 data.get("status") or ("OK" if data.get("exit") == 0 else "ERROR"),
-                data.get("conversation_id") or data.get("session_id") or "",
+                session_id,
                 1 if resumed else 0,
                 duration,
                 turns,
@@ -129,18 +200,26 @@ def cmd_record(meta_path: str, runner: str, resumed: bool):
                 tot_tok,
                 1 if data.get("worktree_dir") else 0,
                 data.get("cwd"),
+                tokens_is_delta,
             ),
         )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
-def cmd_summary(limit: int):
-    ensure_migrated()
-    if not DB_PATH.exists():
-        print(f"No metrics yet at {DB_PATH}")
+def cmd_summary(limit: int, db_path: Optional[Path] = None):
+    target = ensure_migrated(db_path)
+    if not target.exists():
+        print(f"No metrics yet at {target}")
         return
-    with connect() as conn:
-        # agy and codex report cumulative token usage per session_id across resumes (take MAX);
-        # claude -p --resume reports per-invocation incremental token usage (take SUM).
+    with connect(target) as conn:
+        # claude reports per-invocation deltas; agy stores incremental deltas (tokens_is_delta=1)
+        # while remaining backward-compatible with pre-fix cumulative rows (tokens_is_delta=0);
+        # codex (gpt) reports cumulative token usage per session_id across resumes (take MAX).
         rows = conn.execute(
             """
             WITH run_agg AS (
@@ -156,10 +235,34 @@ def cmd_summary(limit: int):
             sess_tok AS (
                 SELECT runner,
                        CASE WHEN session_id IS NOT NULL AND session_id != '' THEN session_id ELSE '__row_' || id END AS sid_key,
-                       CASE WHEN runner = 'claude' THEN SUM(COALESCE(input_tokens, 0)) ELSE MAX(COALESCE(input_tokens, 0)) END AS in_tok,
-                       CASE WHEN runner = 'claude' THEN SUM(COALESCE(cache_read_tokens, 0)) ELSE MAX(COALESCE(cache_read_tokens, 0)) END AS cache_tok,
-                       CASE WHEN runner = 'claude' THEN SUM(COALESCE(output_tokens, 0)) ELSE MAX(COALESCE(output_tokens, 0)) END AS out_tok,
-                       CASE WHEN runner = 'claude' THEN SUM(COALESCE(total_tokens, 0)) ELSE MAX(COALESCE(total_tokens, 0)) END AS tot_tok
+                       CASE
+                           WHEN runner = 'claude' THEN SUM(COALESCE(input_tokens, 0))
+                           WHEN runner = 'agy' THEN
+                               COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(input_tokens, 0) END), 0)
+                               + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(input_tokens, 0) ELSE 0 END), 0)
+                           ELSE MAX(COALESCE(input_tokens, 0))
+                       END AS in_tok,
+                       CASE
+                           WHEN runner = 'claude' THEN SUM(COALESCE(cache_read_tokens, 0))
+                           WHEN runner = 'agy' THEN
+                               COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(cache_read_tokens, 0) END), 0)
+                               + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(cache_read_tokens, 0) ELSE 0 END), 0)
+                           ELSE MAX(COALESCE(cache_read_tokens, 0))
+                       END AS cache_tok,
+                       CASE
+                           WHEN runner = 'claude' THEN SUM(COALESCE(output_tokens, 0))
+                           WHEN runner = 'agy' THEN
+                               COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(output_tokens, 0) END), 0)
+                               + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(output_tokens, 0) ELSE 0 END), 0)
+                           ELSE MAX(COALESCE(output_tokens, 0))
+                       END AS out_tok,
+                       CASE
+                           WHEN runner = 'claude' THEN SUM(COALESCE(total_tokens, 0))
+                           WHEN runner = 'agy' THEN
+                               COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(total_tokens, 0) END), 0)
+                               + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(total_tokens, 0) ELSE 0 END), 0)
+                           ELSE MAX(COALESCE(total_tokens, 0))
+                       END AS tot_tok
                 FROM runs
                 GROUP BY runner, sid_key
             ),
@@ -180,7 +283,7 @@ def cmd_summary(limit: int):
             ORDER BY r.runner
             """
         ).fetchall()
-        print(f"Metrics DB: {DB_PATH} ({DB_PATH.stat().st_size} bytes)")
+        print(f"Metrics DB: {target} ({target.stat().st_size} bytes)")
         print(f"{'runner':8s} {'runs':>4s} {'sess':>4s} {'ok':>4s} {'resumed':>7s} {'wt':>4s} {'min':>6s} {'in_tok':>10s} {'cache_tok':>11s} {'out_tok':>9s} {'total_tok':>11s}")
         for r in rows:
             print(f"{r[0]:8s} {r[1]:4d} {r[2]:4d} {r[3]:4d} {r[4]:7d} {r[5]:4d} {r[6]:6.1f} {r[7]:10,d} {r[8]:11,d} {r[9]:9,d} {r[10]:11,d}")
@@ -221,9 +324,10 @@ def main():
     elif args.cmd == "summary":
         cmd_summary(args.limit)
     elif args.cmd == "clear":
+        target = resolve_db_path()
         for suffix in ("", "-wal", "-shm"):
-            Path(f"{DB_PATH}{suffix}").unlink(missing_ok=True)
-        print(f"Cleared {DB_PATH}")
+            Path(f"{target}{suffix}").unlink(missing_ok=True)
+        print(f"Cleared {target}")
 
 
 if __name__ == "__main__":

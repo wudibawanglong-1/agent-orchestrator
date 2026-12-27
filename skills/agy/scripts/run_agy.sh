@@ -221,7 +221,7 @@ start_ts="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
 ) || rc=$?
 end_ts="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
 
-python3 - "$out_dir" "$rc" "$model" "$mode" "$run_cwd" "$worktree_dir" "$worktree_branch" "$worktree_base_sha" "$skip_hook" "$start_ts" "$end_ts" <<'PY'
+python3 - "$out_dir" "$rc" "$model" "$mode" "$run_cwd" "$worktree_dir" "$worktree_branch" "$worktree_base_sha" "$skip_hook" "$start_ts" "$end_ts" "$conversation_id" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -236,6 +236,7 @@ wt_branch = sys.argv[7]
 wt_base_sha = sys.argv[8]
 skip_hook = sys.argv[9]
 wall_duration = round(max(0.0, float(sys.argv[11]) - float(sys.argv[10])), 3)
+input_conv_id = sys.argv[12]
 
 if not wt_dir and (run_cwd.startswith("/tmp/agent-wt/") or run_cwd.startswith("/private/tmp/agent-wt/")):
     wt_dir = run_cwd
@@ -261,7 +262,7 @@ if stripped:
                     continue
 
 if isinstance(data, dict):
-    conv_id = data.get("conversation_id") or ""
+    conv_id = data.get("conversation_id") or input_conv_id
     status = data.get("status") or ("OK" if rc == 0 else "ERROR")
     response = data.get("response") or ""
     error_msg = data.get("error") or ""
@@ -270,7 +271,7 @@ if isinstance(data, dict):
     finished_reason = data.get("finished_reason") or ""
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
 else:
-    conv_id = ""
+    conv_id = input_conv_id
     status = "OK" if rc == 0 else "ERROR"
     response = raw_text
     error_msg = ""
