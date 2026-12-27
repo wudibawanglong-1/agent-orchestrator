@@ -1,0 +1,92 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "One-sentence overall assessment. Use 'LGTM' if no substantive issues."
+    },
+    "findings": {
+      "type": "array",
+      "description": "Concrete, actionable findings only. Return an empty array if there are no real issues.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "file",
+          "line",
+          "severity",
+          "category",
+          "likelihood",
+          "impact",
+          "title",
+          "trigger_path",
+          "suggestion",
+          "est_fix_lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Short unique identifier within this review, e.g. R1-1"
+          },
+          "file": {
+            "type": "string",
+            "description": "Repo-relative file path"
+          },
+          "line": {
+            "type": "integer",
+            "description": "Approximate 1-based line number in the modified file (0 if file-level)"
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["P0", "P1", "P2"]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "concurrency",
+              "data_integrity",
+              "security",
+              "performance",
+              "crash_resilience",
+              "convention",
+              "maintainability"
+            ]
+          },
+          "likelihood": {
+            "type": "string",
+            "enum": ["high", "medium", "low", "extreme_rare"]
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "critical_data_loss",
+              "functional_failure",
+              "degraded_retryable",
+              "minor"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "Concise issue title in Chinese"
+          },
+          "trigger_path": {
+            "type": "string",
+            "description": "Concrete step-by-step trigger condition with code references. No vague 'what if' speculation."
+          },
+          "suggestion": {
+            "type": "string",
+            "description": "Minimal, concrete fix suggestion"
+          },
+          "est_fix_lines": {
+            "type": "integer",
+            "description": "Estimated number of added/modified lines needed to fix"
+          }
+        }
+      }
+    }
+  }
+}

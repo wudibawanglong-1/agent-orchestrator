@@ -1,0 +1,71 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "decisions"],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "Brief Chinese summary of triage results for this round"
+    },
+    "decisions": {
+      "type": "array",
+      "description": "Merged, deduplicated decisions for all reviewer findings",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sources",
+          "file",
+          "line",
+          "title",
+          "severity",
+          "verdict",
+          "reason",
+          "fix_instruction",
+          "max_allowed_lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Decision ID, e.g. T1-1"
+          },
+          "sources": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Which reviewers reported this issue, e.g. ['codex', 'gemini']"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["P0", "P1", "P2"]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["FIX", "SIMPLIFY", "WONT_FIX", "ASK_HUMAN"]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Clear engineering/ROI rationale in Chinese, grounded in actual codebase context"
+          },
+          "fix_instruction": {
+            "type": "string",
+            "description": "Exact minimal fix instruction for FIX/SIMPLIFY. Empty string for WONT_FIX/ASK_HUMAN."
+          },
+          "max_allowed_lines": {
+            "type": "integer",
+            "description": "Soft line budget for the fixer (0 for WONT_FIX/ASK_HUMAN)"
+          }
+        }
+      }
+    }
+  }
+}
