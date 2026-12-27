@@ -39,10 +39,10 @@
 
 ## 四、安全边界自适应换窗与退出契约
 
-供外层接力控制器（如 `/flow deliver`）无头推进长任务，不设波次/批次上限，以 `/tmp/orch-<id>/STATE.md` 为唯一交接契约：
+供外层接力控制器（如 `/flow deliver`）无头推进长任务，不设波次/批次上限，以按 `(deliverable_id, repo)` 显式解析的 `<orch_dir>/STATE.md` 为唯一交接契约：
 
-- **窗口拉起**：`run_agy.sh --mode accept-edits --cwd "<main_repo>" --prompt-file <relay_card>`，传入冻结 `impl.md`（同 SHA 附 `baseline.md` / `pre-impl-hazards.md`）与 `STATE.md`。默认同窗推进，仅在发生上下文压缩、上下文压力或状态重建退化时，于最近**安全边界**（worker 全回收、Git 与 `STATE.md`/`common.md` 同步、不打断修复）原子覆写 `STATE.md` 退出。
-- **`STATE.md` 顶层 `状态`**（退出前须保持 `状态`、`已合入 SHA`、批次表、`下一动作`、`阻塞/待拍板` 100% 自洽，禁留过期尾部动作）：
+- **窗口拉起**：`run_agy.sh --mode accept-edits --cwd "<main_repo>" --prompt-file <relay_card>`，显式传入 `<orch_dir>`、本次 `relay_id`、冻结 `impl.md`（同 SHA 附 `baseline.md` / `pre-impl-hazards.md`）与 `STATE.md`。默认同窗推进，执行期保持 `checkpoint: RUNNING`，仅在安全边界（worker 全回收、Git 与 `STATE.md`/`common.md` 同步、不打断修复）或终态退出前原子覆写 `checkpoint: FINAL`（匹配当前 `relay_id`）。
+- **`STATE.md` 顶层 `状态`**（写 `checkpoint: FINAL` 时须与 `relay_id`、`已合入 SHA`、`冻结方案版本`、批次表、`下一动作`、`阻塞/待拍板` 100% 自洽，禁留过期尾部动作）：
   - `CONTINUE`：已完成批次均已 `land`、无孤儿 worktree，外层直接拉起下一全新 `run_agy.sh` 指向同一 `STATE.md`。
   - `DONE`：全部编码批次已 `land`（并按要求 push），外层进收尾交付。
   - `FUSE`：Plan/契约冲突、同根因 2 轮未收敛或高危确认，问题与报告路径写入 `阻塞/待拍板` 立即退出交用户。

@@ -35,13 +35,13 @@ DELEGATION_PROMPT
    - **纯静态代码审查**强制传 `--sandbox read-only`（脚本自动注入 `SKIP_JAVA_QUALITY_HOOK=1`；由调用方转存 `result_file`）。
    - 凡**只读 L1 验证、L2 环境验证、线上排查、测试用例生成、上线文档核查或非 Java 脚本**，即使因需联网/工具使用 `danger-full-access` 或 `workspace-write`，也**必须显式传 `--skip-java-hook`**，防止 Stop Hook 扫描无关改动并覆盖 `result.txt`。
    - 仅当本轮实际编改 Java 代码/单测时保留 Hook，共享工作区配合 `--hook-files`（或用 `--worktree` 隔离，worktree 内不提前 `git commit`）。
-2. **双输出协议**：审查、验收、排查任务要求 Codex 将完整报告写入指定绝对路径，`result.txt` 仅留 10～15 行摘要（通过数、P0/P1/P2 计数、报告路径）。Code Review 必读真实 `git diff` 与源码，不依赖转述。
+2. **双输出协议**：可写沙箱的审查/验收/排查任务要求 Codex 将完整报告写入指定绝对路径，`result.txt` 仅留 10～15 行摘要（通过数、P0/P1/P2 计数、报告路径）；`--sandbox read-only` 时严禁要求 Codex 自行写盘，直接由其最终消息（`result_file`）输出完整报告并由调用方落盘。Code Review 必读真实 `git diff` 与源码，不依赖转述。
 3. **热会话续接与隔离**：同任务增量追问/复审传 `--resume <session_id>`（禁与 `--worktree` 混用，且**严禁复用编码会话充当独立验收审官**）；验收独立 worktree 直接传 `--cwd "$worktree_dir"`。非 Git 目录自动补 `--skip-git-repo-check`。
 
 ## 快捷路由与测试/发布契约
 
 - **测试用例生成（`$gen-test-case`）**：用户要求生成/扩写测试用例 → 显式指定 `$gen-test-case`，固定 `--skip-java-hook`（只读代码仓），严禁手动压缩条数或强制 1:1 压扁为粗粒度方案编号；可执行矩阵强制使用纯数字 `TC-<digits>` 编号，域/模块放独立列，并校验解析 ID 集合 == 计划 ID 集合。
-- **统一临时测试产物交接路径**：跨技能共享的临时产物统一落在 `<test_dir_root>/<deliverable_id>/{context-pack.md,matrix.md,l3-manifest.json}`（默认 `/tmp/agent-test/<deliverable_id>/...`，仓库或本地适配规则可覆盖根目录），严禁污染 Git 工作区。
+- **统一临时测试产物交接路径**：跨技能共享的临时产物统一落在 `<test_dir_root>/<deliverable_id>/{context-pack.md,matrix.md,l3-manifest.json}`（默认 `/tmp/flow-test/<deliverable_id>/...`，仓库或本地适配规则可覆盖根目录），严禁污染 Git 工作区。
 - **L1 / L2 测试与门禁规则（唯一规则归属点）**：
   - 本地 L1 集成测试与 L2 测试环境验证按仓库 `AGENTS.md` / 本地适配技能路由执行；并行跑 L1/L2 前先执行 0-Token 预检与上下文打包，预检阻塞直接回报不拉起执行器；同工作目录禁并行多个 `mvn`，共享测试容器跨 worktree 必须串行；共享测试环境 CI 严禁直接构建个人特性分支（必先合入共享 `test` 分支且禁反向合回）。
   - **L2 放行硬门禁**：仅当 `matrix-report --require-pass` 通过、**`UNKNOWN == 0`**，且实测环境运行镜像/构建 **SHA 与目标分支提交绑定一致**（绝不凭流水线绿灯或合并记录推断）时方可判 `PASS`。

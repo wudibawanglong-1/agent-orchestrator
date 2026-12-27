@@ -10,17 +10,17 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 
 | 角色 | 默认执行器 | 核心职责 |
 |---|---|---|
-| **主控** | 当前会话 | 规划拆批、维护账本、独立分诊、轻量直改、合入推送、**亲自写 PRD/评审稿（禁委派）** |
+| **主控** | 当前会话 | 规划拆批、维护账本、独立分诊、轻量直改、合入推送、方案终审（PRD/业务拍板归属人工） |
 | **编码/修复（`coder`/`fixer`）** | `/agy` | 隔离 worktree 编码与定向修复；**享有内部实现主权**（守住外部契约、不变量与仓库规范前提下，自主拆法且等价/更优优化静默采用）；修复默认热会话续接，过重原地新开 |
 | **验收（`reviewer`）** | `/gpt`（默认 `gpt-6.3-astra` `medium`） | 同 worktree **全新独立会话**、严格只读审查（**禁复用 `coder` 会话**；默认单强审、异构优先） |
-| **调研（`researcher`）** | `/gpt` | 深度调研、R0 核对、线上只读排查；详情写盘 `/tmp`，只回 ≤15 行事实结论（禁代写 PRD/评审稿） |
+| **调研（`researcher`）** | `/gpt` | 深度调研、R0 核对、线上只读排查；详情写盘 `/tmp`，只回 ≤15 行事实结论 |
 
 > **授权硬边界**：Plan 锁定已授权执行器、模型与备选。遇 `quota`/`timeout`/非 0 退出只诊断并保留 worktree，仅能用已授权备选续跑，无备选即报阻塞，**禁擅切未授权模型或执行器**。
 
 ## 一、实时进度记录与压缩自愈
 
-- **唯一事实源**：`/tmp/orch-<id>/STATE.md`（模板 `templates/STATE.md`）全程实时更新；派发、分诊裁决、`land`/`push`、换窗或退出时**原子覆写**，必含顶层 `状态`（`CONTINUE | DONE | FUSE | BLOCKED`）、`已合入 SHA`、已授权执行器、活跃 worktree/会话、待修编号、`下一动作` 与 `阻塞/待拍板`（**严禁残留过期尾部动作**）。
-- **恢复与对账**：压缩恢复、跨窗接力或状态存疑时，先重读本文件、`STATE.md` 与 `common.md`，与主仓 Git 事实（分支、commit、push、`git status`）及活跃 worktree 对账，禁重复派发或重复 `land`。
+- **唯一事实源**：`<orch_dir>/STATE.md`（单仓默认 `/tmp/orch-<deliverable_id>/`，多仓 `/tmp/orch-<deliverable_id>-<repo>/`；模板 `templates/STATE.md`）全程实时更新；执行期保持 `checkpoint: RUNNING`，仅在干净退出前（换窗/`DONE`/`FUSE`/`BLOCKED`）**原子覆写** `checkpoint: FINAL` 并匹配当前 `relay_id`，确保顶层 `状态`、`已合入 SHA`、`冻结方案版本`、批次表、`下一动作` 与 `阻塞/待拍板` **100% 自洽（严禁残留过期尾部动作）**。
+- **恢复与对账**：压缩恢复、跨窗接力或状态存疑时，先重读本文件、`STATE.md` 与 `common.md`，核对仓库、分支、`impl_ref` 版本、Git 祖先关系（`git status`/commit/push）及活跃 worktree，禁重复派发或重复 `land`。
 - **单主控**：同仓同特性分支始终单主控；换窗前确认旧主控已停止。
 
 ## 二、门槛与动代码前 Plan（只读规划闸门）
@@ -34,7 +34,7 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 
 ## 三、单批次闭环、工程底线与整体验收
 
-不重叠独立线可并行；触碰共享热点严格串行。`land` 提示基线落后时不再新开并行批。
+不重叠独立线可并行（**并行 worktree 仅跑编译与单测，共享容器集成测试跨 worktree 严格串行**）；触碰共享热点严格串行。`land` 提示基线落后时不再新开并行批。
 
 1. **编码（隔离 worktree）**：按 `templates/coder-card.md` 写精简任务卡（**禁抄 `impl.md` 段落**，仅列目标、章节引用、范围与 3~5 条反例/不变量），高风险契约 TDD；禁提前 `git commit`；后台派发不轮询；将 `worktree_dir`/会话 ID/`base_sha` 记入 `STATE.md`。
 2. **验收（无菌室）**：**新开独立只读 `reviewer`**（纯静态强制 `--sandbox read-only`，见 `references/ops.md`），按 `templates/reviewer-card.md` 仅传客观输入（`impl.md` 章节、`git diff <base_sha>`、`git status --untracked-files=all`、触及外部契约时 ≤3 行偏离），禁塞编码自述；缺对抗用例入清单交分诊后补写。
@@ -67,4 +67,4 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 - **默认同窗推进**：下批依赖清晰时留在当前会话继续（如 3 波次中小任务单窗跑完，不锁死跨波次重叠并行），**不设硬编码波次/批次上限**。
 - **安全边界换窗**：仅当发生上下文压缩、宿主提示上下文压力或反复重建状态退化时，在最近**安全边界**换窗——活跃 worker 全回收、已合入提交与 Git / `STATE.md` / `common.md` 同步完成，**严禁打断进行中修复**。
 - **无头零挂起**：无头运行期间禁停等交互回复；遇 Plan/契约冲突、同根因 2 轮未收敛、无合法备选或环境阻塞，写精确现场、报告路径与待决项至 `STATE.md` 后立即退出（`FUSE` / `BLOCKED`）。
-- **`STATE.md` 唯一交接契约**：退出前（换窗/`DONE`/`FUSE`/`BLOCKED`）**原子覆写** `/tmp/orch-<id>/STATE.md`，保证顶层 `状态`、`已合入 SHA`、批次表、`下一动作` 与 `阻塞/待拍板` **100% 自洽（禁留过期尾部动作）**；下一窗口直读 `STATE.md` 续接，无额外 stdout `HANDOFF` 协议（见 `references/ops.md`）。
+- **`STATE.md` 唯一交接契约**：执行期间保持 `checkpoint: RUNNING`，仅在干净退出前（换窗/`DONE`/`FUSE`/`BLOCKED`）**原子覆写** `<orch_dir>/STATE.md` 写入 `checkpoint: FINAL` 与当前 `relay_id`，保证顶层 `状态`、`已合入 SHA`、`冻结方案版本`、批次表、`下一动作` 与 `阻塞/待拍板` **100% 自洽（禁留过期尾部动作）**；下一窗口直读 `STATE.md` 续接，无额外 stdout `HANDOFF` 协议（见 `references/ops.md`）。
