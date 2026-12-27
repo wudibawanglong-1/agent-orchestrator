@@ -37,13 +37,13 @@
 - 查看汇总：`python3 ~/.agents/skills/orchestrator/scripts/orch_stats.py summary`
 - 清空统计：`python3 ~/.agents/skills/orchestrator/scripts/orch_stats.py clear`
 
-## 四、切片接力模式（Slice Mode）调用与退出契约
+## 四、安全边界自适应换窗与退出契约
 
-供外层接力控制器（如 `/flow deliver`）对长任务分段执行，每片启动于 0% 历史上下文：
+供外层接力控制器（如 `/flow deliver`）无头推进长任务，不设波次/批次上限，以 `/tmp/orch-<id>/STATE.md` 为唯一交接契约：
 
-- **切片拉起**：使用 `~/.agents/skills/agy/scripts/run_agy.sh --mode accept-edits --cwd "<main_repo>" --prompt-file <slice_card>`，在提示词中传入冻结 `impl.md` 路径、`/tmp/orch-<id>/STATE.md` 与单切片预算（默认 `≤2 waves` 或 `≤4 batches`），并要求以 ≤12 行 `HANDOFF` 块收尾。
-- **`HANDOFF_STATUS` 语义**：
-  - `CONTINUE`：本片已完成批次均已 `land`、无残留孤儿 worktree，`STATE.md` 已更新 `LANDED_SHA`、`COMPLETED_BATCHES`、`REMAINING_BATCHES` 与 `NEXT_SLICE`，外层可直接拉起下一新切片。
-  - `DONE`：全部编码批次已 `land`（且按要求 push），外层进入收尾验收与交付验证切片。
-  - `FUSE`：遇 Plan 拆批歧义、契约/范围冲突、同根因 2 轮未收敛或高危操作确认，已将精确问题与报告路径落盘 `STATE.md`，立即退出交外层向用户询问。
-  - `BLOCKED`：遇环境/权限/依赖/额度受阻，保留 worktree 现场路径于 `STATE.md` 后立即退出（不消耗修复轮次）。
+- **窗口拉起**：`run_agy.sh --mode accept-edits --cwd "<main_repo>" --prompt-file <relay_card>`，传入冻结 `impl.md`（同 SHA 附 `baseline.md` / `pre-impl-hazards.md`）与 `STATE.md`。默认同窗推进，仅在发生上下文压缩、上下文压力或状态重建退化时，于最近**安全边界**（worker 全回收、Git 与 `STATE.md`/`common.md` 同步、不打断修复）原子覆写 `STATE.md` 退出。
+- **`STATE.md` 顶层 `状态`**（退出前须保持 `状态`、`已合入 SHA`、批次表、`下一动作`、`阻塞/待拍板` 100% 自洽，禁留过期尾部动作）：
+  - `CONTINUE`：已完成批次均已 `land`、无孤儿 worktree，外层直接拉起下一全新 `run_agy.sh` 指向同一 `STATE.md`。
+  - `DONE`：全部编码批次已 `land`（并按要求 push），外层进收尾交付。
+  - `FUSE`：Plan/契约冲突、同根因 2 轮未收敛或高危确认，问题与报告路径写入 `阻塞/待拍板` 立即退出交用户。
+  - `BLOCKED`：环境/权限/依赖/额度受阻，保留 worktree 路径与解除条件于 `STATE.md` 退出（不扣修复轮次）。

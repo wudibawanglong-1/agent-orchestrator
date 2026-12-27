@@ -1,9 +1,10 @@
-# 实时进度记录（Plan 批准建账，派发/裁决/land 节点覆写；恢复前先与 Git 事实对账）
+# 实时进度记录（唯一交接契约：原子覆写保持全文自洽，严禁残留过期尾部动作；恢复前先与 Git 对账）
 
-- **需求 / 仓库 / 分支**：`<id>` / `<repo>` / `<branch>`
-- **基线与推进**：`start_sha=<sha>` | 当前 `HEAD=<sha>` | 远端状态：`pushed | local_only | push_failed`
-- **文档与计划**：`/tmp/orch-<id>/req.md`、`impl.md`、`common.md`（Plan 版本/口径备注：`<简述>`）
+- **状态**：`CONTINUE | DONE | FUSE | BLOCKED` | **已合入 SHA**：`<sha>` | 远端：`pushed | local_only | push_failed`
+- **需求 / 仓库 / 分支**：`<id>` / `<repo>` / `<branch>`（`start_sha=<sha>`）
+- **文档与计划**：`/tmp/orch-<id>/req.md`、`impl.md`、`common.md`（Plan/存量处置备注：`<简述>`）
 - **已授权执行器与备选**：`coder=<runner/model>` | `reviewer=<runner/model>` | `fixer=<沿用 coder>` | 合法备选：`<无，故障即报阻塞 / 已授权清单>`
+- **阻塞 / 待拍板**：`none | <精确问题、报告路径、保留 worktree 或解除条件>`
 
 | 批次 | 状态 | 活跃 Worktree | Coder 会话 | Reviewer 会话 | 待修编号 / 落地 SHA & Push 备注 |
 |---|---|---|---|---|---|
