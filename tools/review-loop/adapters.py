@@ -175,8 +175,11 @@ def run_codex_review(
     ) as out_tmp:
         out_path = Path(out_tmp.name)
 
-    cmd = [
-        codex_bin,
+    cmd = [codex_bin]
+    codex_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+    if (codex_home / "exec-lean.config.toml").is_file():
+        cmd.extend(["-p", "exec-lean"])
+    cmd.extend([
         "exec",
         "--sandbox",
         "read-only",
@@ -189,7 +192,7 @@ def run_codex_review(
         str(out_path),
         "-C",
         str(repo_dir),
-    ]
+    ])
     if model:
         cmd.extend(["-m", model])
     if reasoning_effort:

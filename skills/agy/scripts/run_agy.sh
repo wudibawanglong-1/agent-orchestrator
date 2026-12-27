@@ -7,7 +7,7 @@ set -euo pipefail
 # - Supports --conversation <id> for hot-session reuse (rejects mixing with new --worktree).
 # - Auto-skips Java Quality Hook in plan mode; cleanly unsets inherited hook env vars.
 # - Supports --worktree <name> for zero-friction ephemeral git worktree isolation (Option 3.B).
-# - Records lightweight metrics to /tmp/orch-metrics.sqlite and trims bulky raw logs on clean success.
+# - Records lightweight metrics to ${ORCH_METRICS_DB:-$HOME/.local/share/agent-orch/metrics.sqlite} and trims bulky raw logs on clean success.
 
 WORKTREE_BIN="${HOME}/.agents/skills/orchestrator/scripts/worktree.sh"
 STATS_BIN="${HOME}/.agents/skills/orchestrator/scripts/orch_stats.py"
@@ -153,9 +153,13 @@ if [[ "$mode_explicit" == "0" ]]; then
   elif [[ -n "$conversation_id" ]]; then
     prev_mode="$(python3 - "$conversation_id" <<'PY' 2>/dev/null || true
 import os, sqlite3, sys
-db = os.environ.get("ORCH_METRICS_DB", "/tmp/orch-metrics.sqlite")
-if os.path.exists(db):
-    conn = sqlite3.connect(db, timeout=2.0)
+from pathlib import Path
+env_db = os.environ.get("ORCH_METRICS_DB", "").strip()
+db = Path(env_db) if env_db else (Path.home() / ".local/share/agent-orch/metrics.sqlite")
+if not env_db and not db.exists() and Path("/tmp/orch-metrics.sqlite").is_file():
+    db = Path("/tmp/orch-metrics.sqlite")
+if db.is_file():
+    conn = sqlite3.connect(str(db), timeout=2.0)
     row = conn.execute(
         "SELECT effort_or_mode FROM runs WHERE runner='agy' AND session_id=? ORDER BY id DESC LIMIT 1",
         (sys.argv[1],),

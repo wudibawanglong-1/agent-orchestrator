@@ -7,7 +7,7 @@ set -euo pipefail
 # - Supports --resume <session_id> via `codex exec resume` (rejects mixing with new --worktree).
 # - Auto-skips Java Quality Hook in read-only sandbox; cleanly unsets inherited hook env vars.
 # - Supports --worktree <name> for ephemeral git worktree isolation (Option 3.B).
-# - Records lightweight metrics to /tmp/orch-metrics.sqlite and trims bulky logs on clean success.
+# - Records lightweight metrics to ${ORCH_METRICS_DB:-$HOME/.local/share/agent-orch/metrics.sqlite} and trims bulky logs on clean success.
 
 WORKTREE_BIN="${HOME}/.agents/skills/orchestrator/scripts/worktree.sh"
 STATS_BIN="${HOME}/.agents/skills/orchestrator/scripts/orch_stats.py"

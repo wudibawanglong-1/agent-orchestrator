@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Lightweight /tmp SQLite telemetry recorder & summary viewer for /agy and /gpt runs.
+"""Lightweight SQLite telemetry recorder & summary viewer for /agy and /gpt runs.
 
-Stores only compact scalar metrics in /tmp/orch-metrics.sqlite (zero persistent home-disk bloat).
+Persists compact scalar metrics to ${ORCH_METRICS_DB:-$HOME/.local/share/agent-orch/metrics.sqlite}
+with a one-time safe copy from legacy /tmp/orch-metrics.sqlite if present.
 """
 import argparse
+import fcntl
 import json
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-DB_PATH = Path(os.environ.get("ORCH_METRICS_DB", "/tmp/orch-metrics.sqlite"))
+DEFAULT_DB_PATH = Path.home() / ".local/share/agent-orch/metrics.sqlite"
+LEGACY_DB_PATH = Path("/tmp/orch-metrics.sqlite")
+_ENV_DB = os.environ.get("ORCH_METRICS_DB", "").strip()
+DB_PATH = Path(_ENV_DB) if _ENV_DB else DEFAULT_DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -36,8 +43,42 @@ CREATE TABLE IF NOT EXISTS runs (
 """
 
 
-def connect():
+def ensure_migrated() -> None:
+    """Create parent directory and perform a one-time locked copy from legacy /tmp DB."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if _ENV_DB or DB_PATH.exists() or not LEGACY_DB_PATH.is_file():
+        return
+    lock_path = DB_PATH.parent / ".migrate.lock"
+    with lock_path.open("a+", encoding="utf-8") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+        try:
+            if DB_PATH.exists() or not LEGACY_DB_PATH.is_file():
+                return
+            fd, tmp_name = tempfile.mkstemp(dir=str(DB_PATH.parent), prefix=".metrics-migrate.", suffix=".sqlite")
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            try:
+                src = sqlite3.connect(str(LEGACY_DB_PATH), timeout=5.0)
+                dst = sqlite3.connect(str(tmp_path), timeout=5.0)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+                    src.close()
+                os.replace(tmp_path, DB_PATH)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                try:
+                    shutil.copy2(LEGACY_DB_PATH, tmp_path)
+                    os.replace(tmp_path, DB_PATH)
+                except Exception:
+                    tmp_path.unlink(missing_ok=True)
+        finally:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+
+
+def connect():
+    ensure_migrated()
     conn = sqlite3.connect(str(DB_PATH), timeout=5.0)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute(SCHEMA)
@@ -93,6 +134,7 @@ def cmd_record(meta_path: str, runner: str, resumed: bool):
 
 
 def cmd_summary(limit: int):
+    ensure_migrated()
     if not DB_PATH.exists():
         print(f"No metrics yet at {DB_PATH}")
         return
