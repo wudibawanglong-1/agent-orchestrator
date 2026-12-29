@@ -41,10 +41,10 @@ DELEGATION_PROMPT
 ## 快捷路由与测试/发布契约
 
 - **测试用例生成（`$gen-test-case`）**：用户要求生成/扩写测试用例 → 显式指定 `$gen-test-case`，固定 `--skip-java-hook`（只读代码仓），严禁手动压缩条数或强制 1:1 压扁为粗粒度方案编号；可执行矩阵强制使用纯数字 `TC-<digits>` 编号，域/模块放独立列，并校验解析 ID 集合 == 计划 ID 集合。
-- **统一临时测试产物交接路径**：跨技能共享的临时产物统一落在 `<test_dir_root>/<deliverable_id>/{context-pack.md,matrix.md,l3-manifest.json}`（默认 `/tmp/flow-test/<deliverable_id>/...`，仓库或本地适配规则可覆盖根目录），严禁污染 Git 工作区。
+- **统一临时测试产物交接与三段闭环路径**：跨技能共享的临时产物统一落在 `<test_dir_root>/<deliverable_id>/{context-pack.md,matrix.md,surefire-reports/,l3-manifest.json}`（默认 `/tmp/flow-test/<deliverable_id>/`，仓库或本地适配规则可覆盖根目录），严禁污染 Git 工作区。同一窗口内连续委派「`$gen-test-case` → L1 集成测试 → L2 环境验证」时，Agy 必须沿用同一 `<deliverable_id>` 目录把 `context-pack.md`、`matrix.md`、L1 产出的 Surefire 目录及飞书用例文档 URL 串联透传给下一个 GPT，使 L2 直接跑合并 `matrix-report --matrix ... --events ... --l1 ... --require-pass`，并在过泄敏检查（如 `check-leak`）后按需将验收摘要回写飞书用例文档。
 - **L1 / L2 测试与门禁规则（唯一规则归属点）**：
   - 本地 L1 集成测试与 L2 测试环境验证按仓库 `AGENTS.md` / 本地适配技能路由执行；并行跑 L1/L2 前先执行 0-Token 预检与上下文打包，预检阻塞直接回报不拉起执行器；同工作目录禁并行多个 `mvn`，共享测试容器跨 worktree 必须串行；共享测试环境 CI 严禁直接构建个人特性分支（必先合入共享 `test` 分支且禁反向合回）。
-  - **L2 放行硬门禁**：仅当 `matrix-report --require-pass` 通过、**`UNKNOWN == 0`**，且实测环境运行镜像/构建 **SHA 与目标分支提交绑定一致**（绝不凭流水线绿灯或合并记录推断）时方可判 `PASS`。
+  - **L2 放行硬门禁**：仅当 `matrix-report --require-pass` 通过、**`UNKNOWN == 0`**，且满足 **(a)** `git merge-base --is-ancestor <branch_head> origin/test` 与 **(b)** rollout 核验（`verify-rollout`）实证在线 Pod 全部 Ready、无多版本混跑且运行镜像/构建号对齐本次发布（若测试镜像标签不内嵌 SHA，按合入祖先 + 构建号/日期核验，不因缺 SHA 字段假阻塞；未合 `origin/test`、双版本混跑或镜像早于合入提交必判 `BLOCKED`）时方可判 `PASS`。
 - **上线文档与发版前置核查**：路由至本地 release-doc 技能时固定 `--skip-java-hook`、严格只读；**多仓库联动需求支持同时传入额外仓库路径**，合并盘点跨仓 `git diff`、发布顺序与环境配置。
 
 ## 等待与回收

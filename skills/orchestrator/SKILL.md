@@ -40,7 +40,7 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 2. **验收（无菌室）**：**新开独立只读 `reviewer`**（纯静态强制 `--sandbox read-only`，见 `references/ops.md`），按 `templates/reviewer-card.md` 仅传客观输入（`impl.md` 章节、`git diff <base_sha>`、`git status --untracked-files=all`、触及外部契约时 ≤3 行偏离），禁塞编码自述；缺对抗用例入清单交分诊后补写。
 3. **定向修复与换新**：必修项用 ≤30 行索引卡（只列批准编号与 ≤2 行口径补充）发 `fixer`，完成后 `reviewer` 热会话增量复审。子会话过重（`duration_seconds > 1800` 或 `total_tokens > 800000`）原地新开干净会话先读 diff 再续。
 4. **合入与清理**：核验受审 diff 未变与未跟踪清单（语义变动须局部复审）；串行执行 `~/.agents/skills/orchestrator/scripts/worktree.sh land --repo <主仓> --worktree <wt> --message "<msg>"`（落后基线先不传 `--push`，主仓编测后再推；异常见 `references/ops.md`）；同步口径至 `common.md` 并刷新 `STATE.md`。
-5. **整体验收与下游指针**：全部 `land` 后在主仓 `HEAD` 跑全量构测（日志落 `logs/`），新开 1 次只读 `reviewer` 审 `git diff <start_sha>..HEAD`（单批可跳过）。后续**测试用例、L1/L2 与上线文档**归属 `/gpt` 及 `AGENTS.md`。
+5. **整体验收与下游指针**：全部 `land` 后在主仓 `HEAD` 跑全量构测（日志落 `logs/`），新开 1 次只读 `reviewer` 审 `git diff <start_sha>..HEAD`（单批或外层已接管终审时可跳过）。后续**测试用例、L1/L2 与上线文档**归属 `/gpt` 及 `AGENTS.md`。
 - **三项工程验收底线**（编审与分诊共同执行，不设死板行数上限）：
   - **测试保真度**：纯逻辑用单测；新 Redis Lua、Mongo 唯一/部分索引、多步事务或查询计划契约必用真实容器集成测试证明，禁拿重度 mock 单测冒充。
   - **内聚与放大**：服务保持高内聚（防多职责大单体），严查批量/同步路径逐项 N+1 DB/RPC 往返。

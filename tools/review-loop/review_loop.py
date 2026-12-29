@@ -274,6 +274,12 @@ def parse_args() -> argparse.Namespace:
         help="可选：每轮修复后执行的编译/单测命令，如 'mvn test-compile'",
     )
     parser.add_argument(
+        "--check-timeout",
+        type=int,
+        default=None,
+        help="可选：--check-cmd 超时秒数（默认取 max(300, --timeout)）",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="仅执行第 1 轮双审与 ROI 裁决，不修改任何代码",
@@ -418,8 +424,9 @@ def main() -> int:
     if args.keep_logs:
         log(f"日志目录: {run_dir}")
 
+    exit_code = 0
     try:
-        return _execute_loop(
+        exit_code = _execute_loop(
             args=args,
             adapters=adapters,
             chunking=chunking,
@@ -432,8 +439,9 @@ def main() -> int:
             diff_base=diff_base,
             base_label=base_label,
         )
+        return exit_code
     finally:
-        if not args.keep_logs:
+        if not args.keep_logs and exit_code == 0:
             shutil.rmtree(run_dir, ignore_errors=True)
 
 
@@ -839,7 +847,8 @@ def _execute_loop(
                 fix_succeeded = True
                 break
 
-            ok_check, check_out = run_check_command(repo_dir, args.check_cmd)
+            check_timeout = args.check_timeout if args.check_timeout is not None else max(300, args.timeout)
+            ok_check, check_out = run_check_command(repo_dir, args.check_cmd, timeout_sec=check_timeout)
             (run_dir / f"round-{round_num}-check-attempt-{attempt}.txt").write_text(
                 check_out, encoding="utf-8"
             )
@@ -856,7 +865,14 @@ def _execute_loop(
 
         post_fix_tree = snapshot_worktree_tree(repo_dir, git_dir)
         _, delta_diff, delta_add, delta_del = compute_diff(repo_dir, pre_fix_tree, post_fix_tree)
-        log(f"  本轮修复实际改动: +{delta_add} / -{delta_del} 行")
+        changed_files_set = {
+            p.strip()
+            for p in run_git(
+                repo_dir, ["diff", "--name-only", pre_fix_tree, post_fix_tree], check=False
+            ).stdout.splitlines()
+            if p.strip()
+        }
+        log(f"  本轮修复实际改动: +{delta_add} / -{delta_del} 行（{len(changed_files_set)} 个文件）")
 
         # Bloat guard
         budget = sum(max(int(d.get("max_allowed_lines", 0)), 5) for d in to_fix)
@@ -871,8 +887,20 @@ def _execute_loop(
 
         has_delta = bool(delta_diff.strip())
         if fix_succeeded and has_delta:
+            untouched_items: list[str] = []
             for item in to_fix:
-                ledger["fixed"].append({**item, "round": round_num})
+                norm_target = _normalize_hook_path(str(item.get("file", "")))
+                if norm_target and norm_target not in changed_files_set:
+                    untouched_items.append(f"{item.get('id', '?')}({norm_target})")
+                else:
+                    ledger["fixed"].append({**item, "round": round_num})
+            if untouched_items:
+                warn = (
+                    f"Round {round_num} 以下批准修复项的目标文件未被改动（未记为已修复，请核查是否漏修）: "
+                    + ", ".join(untouched_items)
+                )
+                log(f"  ⚠️ {warn}")
+                warnings.append(warn)
         ledger["rounds"].append(
             {
                 "round": round_num,
@@ -888,7 +916,10 @@ def _execute_loop(
         )
 
         if not fix_succeeded:
-            stop_reason = f"Round {round_num} 修复或校验未通过，提前停止（请查看日志目录）"
+            stop_reason = (
+                f"Round {round_num} 修复或校验未通过，提前停止（日志已自动保留；如需回滚本轮改动："
+                f"git diff {pre_fix_tree} / git checkout {pre_fix_tree} -- .）"
+            )
             log(stop_reason)
             exit_code = 1
             break
@@ -901,8 +932,9 @@ def _execute_loop(
         prev_round_tree = pre_fix_tree
         current_tree = post_fix_tree
 
+    keep_run_dir = args.keep_logs or exit_code != 0
     report = build_report(
-        run_dir=run_dir if args.keep_logs else None,
+        run_dir=run_dir if keep_run_dir else None,
         base_ref=base_label,
         rounds_run=rounds_run,
         stop_reason=stop_reason,
@@ -910,7 +942,7 @@ def _execute_loop(
         warnings=warnings,
         initial_tree=initial_tree,
     )
-    if args.keep_logs:
+    if keep_run_dir:
         (run_dir / "report.md").write_text(report, encoding="utf-8")
         (run_dir / "ledger.json").write_text(
             json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8"
