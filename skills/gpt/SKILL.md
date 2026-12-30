@@ -12,7 +12,7 @@ Codex 会自动加载 `~/.codex/AGENTS.md` 与项目 `AGENTS.md`，交接指令�
 
 - 默认模型：`gpt-6.3-astra`，默认推理深度：`medium`（`low` / `medium` / `high` / `xhigh`）。
 - 显式指定模型或推理深度时按原值透传，不确定可用时绝不猜测改写，报错如实反馈，不静默回退默认模型。
-- 简称映射：“gpt 6.3”/“6.3” → `gpt-6.3-astra`；`mid` → `medium`；已知脚本、R2+ 定向复测、冒烟与 `--resume` 追问默认 `--effort low`。
+- 简称映射：“gpt 6.3”/“6.3” → `gpt-6.3-astra`；`mid` → `medium`；已知脚本、冒烟或简单追问默认 `--effort low`（高风险并发/资金问题复审不因 R2+ 降档）。
 - 返回结果时注明实际模型 ID、推理深度与 `session_id`。
 
 ## 调用（统一走 `run_gpt.sh`）
@@ -44,7 +44,7 @@ DELEGATION_PROMPT
 - **统一临时测试产物交接与三段闭环路径**：跨技能共享的临时产物统一落在 `<test_dir_root>/<deliverable_id>/{context-pack.md,matrix.md,surefire-reports/,l3-manifest.json}`（默认 `/tmp/flow-test/<deliverable_id>/`，仓库或本地适配规则可覆盖根目录），严禁污染 Git 工作区。同一窗口内连续委派「`$gen-test-case` → L1 集成测试 → L2 环境验证」时，Agy 必须沿用同一 `<deliverable_id>` 目录把 `context-pack.md`、`matrix.md`、L1 产出的 Surefire 目录及飞书用例文档 URL 串联透传给下一个 GPT，使 L2 直接跑合并 `matrix-report --matrix ... --events ... --l1 ... --require-pass`，并在过泄敏检查（如 `check-leak`）后按需将验收摘要回写飞书用例文档。
 - **L1 / L2 测试与门禁规则（唯一规则归属点）**：
   - 本地 L1 集成测试与 L2 测试环境验证按仓库 `AGENTS.md` / 本地适配技能路由执行；并行跑 L1/L2 前先执行 0-Token 预检与上下文打包，预检阻塞直接回报不拉起执行器；同工作目录禁并行多个 `mvn`，共享测试容器跨 worktree 必须串行；共享测试环境 CI 严禁直接构建个人特性分支（必先合入共享 `test` 分支且禁反向合回）。
-  - **L2 放行硬门禁**：仅当 `matrix-report --require-pass` 通过、**`UNKNOWN == 0`**，且满足 **(a)** `git merge-base --is-ancestor <verified_code_sha> origin/test`（若分支 `HEAD` 相对已合入 `origin/test` 的业务提交仅增 `src/test/**` 或路径零交集的 `origin/master` merge，按 `<verified_code_sha>` 核验并在报告中显式标注差异，不误拦）与 **(b)** rollout 核验（`verify-rollout`）实证在线 Pod 全部 Ready、无多版本混跑且运行镜像/构建号对齐本次发布（若测试镜像标签不内嵌 SHA，按合入祖先 + 构建号/日期核验，不因缺 SHA 字段假阻塞；业务提交未合 `origin/test`、双版本混跑或镜像早于合入提交必判 `BLOCKED`）时方可判 `PASS`。
+  - **L2 放行判据**：不在此重复定义，统一遵照项目测试适配器及 `/flow` 交付契约（核心原则：`matrix-report --require-pass`、`UNKNOWN == 0`，且以**已部署业务提交与可追溯实时 rollout 证据**为准，单凭构建日期或分支 HEAD 位置不足以放行）。
 - **上线文档与发版前置核查**：路由至本地 release-doc 技能时固定 `--skip-java-hook`、严格只读；**多仓库联动需求支持同时传入额外仓库路径**，合并盘点跨仓 `git diff`、发布顺序与环境配置。
 
 ## 等待与回收

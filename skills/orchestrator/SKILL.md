@@ -19,28 +19,28 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 
 ## 一、实时进度记录与压缩自愈
 
-- **唯一事实源**：`<orch_dir>/STATE.md`（单仓默认 `/tmp/orch-<deliverable_id>/`，多仓 `/tmp/orch-<deliverable_id>-<repo>/`；模板 `templates/STATE.md`）全程实时更新；执行期保持 `checkpoint: RUNNING`，仅在干净退出前（换窗/`DONE`/`FUSE`/`BLOCKED`）**原子覆写** `checkpoint: FINAL` 并匹配当前 `relay_id`，确保顶层 `状态`、`已合入 SHA`、`冻结方案版本`、批次表、`下一动作` 与 `阻塞/待拍板` **100% 自洽（严禁残留过期尾部动作）**。
+- **唯一事实源**：`<orch_dir>/STATE.md`（单仓默认 `/tmp/orch-<deliverable_id>/`，多仓 `/tmp/orch-<deliverable_id>-<repo>/`；模板 `templates/STATE.md`）全程仅由 `orchestrator` 更新（外层仅传入人类拍板与恢复理由，不直接覆写检查点）；执行期保持 `checkpoint: RUNNING`，仅在干净退出前（换窗/`DONE`/`FUSE`/`BLOCKED`）**原子覆写** `checkpoint: FINAL` 并匹配当前 `relay_id`，确保顶层状态、已合入 SHA、批次表、`下一动作` 与 `阻塞/待拍板` 自洽。
 - **恢复与对账**：压缩恢复、跨窗接力或状态存疑时，先重读本文件、`STATE.md` 与 `common.md`，核对仓库、分支、`impl_ref` 版本、Git 祖先关系（`git status`/commit/push）及活跃 worktree，禁重复派发或重复 `land`。
 - **单主控**：同仓同特性分支始终单主控；换窗前确认旧主控已停止。
 
 ## 二、门槛与动代码前 Plan（只读规划闸门）
 
-- **适用门槛**：涉及状态机、并发、事务、资金、对外契约、跨模块协作或对照 `impl.md` 落实时进编排；单点低风险改动（≤3 文件/≤150 行、无语义变更）由主控直改自检。
+- **适用门槛**：涉及状态机、并发、事务、资金、对外契约、跨模块协作或对照 `impl.md` 落实时进编排；不改变行为、契约、状态或共享边界的单点低风险改动由主控直改自检。
 - **只读规划与免确认例外**：
   1. 资料落盘 `/tmp/orch-<id>/`：`req.md`、`impl.md`、`common.md` 及 `cards/`、`reports/`、`logs/`。
   2. 只读 R0 核查：核对代码偏移、影响面、工作区现状（活跃特性分支默认新建 worktree）及必要线上现状；若同 SHA 的 `baseline.md` / `pre-impl-hazards.md` 已存在（如来自 `prd-to-design`），**直接复用不再重复全仓摸底**，在 Plan / `common.md` 中保持存量处置（`权威路径 / 原地演进 / 待删旧代码`）显式可见。
-  3. **Plan 闸门**：默认输出一屏 Plan（关键风险/热点、波次批次且每批 `land` 后独立编测全绿、执行器/备选、待拍板项）待批准，未批禁创 worktree 或改代码。**免确认例外**：冻结 `impl.md` 满足 **`待拍板项 == 0` 且范围无歧义**（或从 `STATE.md` 接力且无偏移/待确认项）时，直接记 `start_sha`、建账 `STATE.md` 推进。
+  3. **Plan 闸门**：默认输出一屏 Plan（关键风险/热点、波次批次且每批 `land` 后独立编测全绿、执行器/备选、待拍板项）待批准，未批禁创 worktree 或改代码。**免确认例外**：冻结 `impl.md` 满足 **`阻塞编码的待拍板项 == 0` 且范围无歧义**（或从 `STATE.md` 接力且无偏移/待确认项）时，直接记 `start_sha`、建账 `STATE.md` 推进。
 - **连续推进**：无阻断时每批 `land` 后自动衔接下一批，禁逐批停问；仅遇口径歧义、同根因修复超限、无备选故障、语义冲突或全部完成时暂停。
 
 ## 三、单批次闭环、工程底线与整体验收
 
 不重叠独立线可并行（**并行 worktree 仅跑编译与单测，共享容器集成测试跨 worktree 严格串行**）；触碰共享热点严格串行。`land` 提示基线落后时不再新开并行批。
 
-1. **编码（隔离 worktree）**：按 `templates/coder-card.md` 写精简任务卡（**禁抄 `impl.md` 段落**，仅列目标、章节引用、范围与 3~5 条反例/不变量——**把本批相关的 `pre-impl-hazards` 结论浓缩进这几条不变量，不甩全文路径**），高风险契约 TDD；禁提前 `git commit`；后台派发不轮询；将 `worktree_dir`/会话 ID/`base_sha` 记入 `STATE.md`。
-2. **验收（无菌室）**：**新开独立只读 `reviewer`**（纯静态强制 `--sandbox read-only`，见 `references/ops.md`），按 `templates/reviewer-card.md` 仅传客观输入（`impl.md` 章节、`git diff <base_sha>`、`git status --untracked-files=all`、触及外部契约时 ≤3 行偏离），禁塞编码自述；缺对抗用例入清单交分诊后补写。
-3. **定向修复与换新**：必修项用 ≤30 行索引卡（只列批准编号与 ≤2 行口径补充）发 `fixer`，完成后 `reviewer` 热会话增量复审。子会话过重（`duration_seconds > 1800` 或 `total_tokens > 800000`）原地新开干净会话先读 diff 再续。
+1. **编码（隔离 worktree）**：按 `templates/coder-card.md` 写精简任务卡（**禁抄 `impl.md` 段落**，仅列目标、章节引用、范围与本批真实反例/不变量——**把本批相关的 `pre-impl-hazards` 结论浓缩进不变量，不甩全文路径**），高风险契约 TDD；禁提前 `git commit`；后台派发不轮询；将 `worktree_dir`/会话 ID/`base_sha` 记入 `STATE.md`。
+2. **验收（无菌室）**：**新开独立只读 `reviewer`**（纯静态强制 `--sandbox read-only`，见 `references/ops.md`），按 `templates/reviewer-card.md` 仅传客观输入（`impl.md` 章节、`git diff <base_sha>`、`git status --untracked-files=all`、触及外部契约时准确偏离说明），禁塞编码自述；缺对抗用例入清单交分诊后补写。
+3. **定向修复与换新**：必修项用精简索引卡（列批准编号、修复目标与必要口径补充）发 `fixer`，完成后 `reviewer` 热会话增量复审。子会话出现明显上下文压力、重复调查或遗忘既有决策时，原地新开干净会话先读 diff 再续。
 4. **合入与清理**：核验受审 diff 未变与未跟踪清单（语义变动须局部复审）；串行执行 `~/.agents/skills/orchestrator/scripts/worktree.sh land --repo <主仓> --worktree <wt> --message "<msg>"`（落后基线先不传 `--push`，主仓编测后再推；异常见 `references/ops.md`）；同步口径至 `common.md` 并刷新 `STATE.md`。
-5. **整体验收与下游指针**：全部 `land` 后在主仓 `HEAD` 跑全量构测（日志落 `logs/`），新开 1 次只读 `reviewer` 审 `git diff <start_sha>..HEAD`（单批或外层已接管终审时可跳过）。后续**测试用例、L1/L2 与上线文档**归属 `/gpt` 及 `AGENTS.md`。
+5. **整体验收与下游指针**：全部 `land` 后在主仓 `HEAD` **必跑全量构测**（日志落 `logs/`）。独立运行时，若已审 diff 未完整覆盖最终跨批改动则新开 1 次只读 `reviewer` 审 `git diff <start_sha>..HEAD`；被外层（如 `/flow`）托管时，**全量构测仍必跑，整 diff 审查交外层按最终 diff 统一决定**。后续**测试用例、L1/L2 与上线文档**归属 `/gpt` 及 `AGENTS.md`。
 - **三项工程验收底线**（编审与分诊共同执行，不设死板行数上限）：
   - **测试保真度**：纯逻辑用单测；新 Redis Lua、Mongo 唯一/部分索引、多步事务或查询计划契约必用真实容器集成测试证明，禁拿重度 mock 单测冒充。多宿主同构校验/装配测试优先参数化或共享基类，禁逐宿主整文件复制。
   - **内聚与放大**：服务保持高内聚（防多职责大单体），严查批量/同步路径逐项 N+1 DB/RPC 往返。
