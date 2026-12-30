@@ -17,7 +17,7 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
 
 ## 定位边界与铁律
 
-- **不与 `/orchestrator` 叠加**：编码分批实现与修复闭环由 `/orchestrator` 独占；`review-loop` 仅在用户显式调用、或 `/flow deliver` 收尾交付启用终审插槽且同 `HEAD` 尚未过终审时运行。
+- **不与 `/orchestrator` 叠加**：编码分批实现与修复闭环由 `/orchestrator` 独占；`review-loop` 仅在用户显式调用，或 `/flow deliver` 主控判定**改动大/跨模块耦合高、存在未批审增量**且尚未过终审时运行（常规已逐批独立 `/gpt` 验收全绿的变更直接跳过）。
 - **零台账耦合（适配 `/flow` 硬不变量）**：本技能 **100% 独立可单跑、严禁读写飞书台账**；被 `/flow deliver` 拉起时仅按边界契约收发输入/输出。
 - **Reviewer 每轮必开新**：双审调用**严禁**传 `--conversation` / `--resume`；每轮都是无历史包袱的全新只读会话（`agy --mode plan` 与 `gpt --sandbox read-only`，脚本自动注入 `SKIP_JAVA_QUALITY_HOOK=1`）。
 - **测试文件默认跳过**：测试文件（`src/test/**`、`*Test.java`、`*_test.*`、`*.spec.*`）及 `R100` 纯重命名、二进制/锁文件默认 0-Token 跳过，不污染双审上下文；仅在核查核心事务/Lua/索引测试保真度时按需点查，或显式传 `--include-tests`。
@@ -66,7 +66,7 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
 - 统一通过 `~/.agents/skills/agy/scripts/run_agy.sh` 与 `~/.agents/skills/gpt/scripts/run_gpt.sh` **并发后台拉起、等待自然退出（不轮询）**；每轮必须新会话（禁传 `--conversation` / `--resume`）。
 - **覆盖门禁**：若任一 Tier 1 分片双模型均失败（0 覆盖），绝不宣布收敛，直接报 `BLOCKED`。
 - **双审提示词约束**（精简落盘用 `--prompt-file` 传参）：
-  - **R1 全量初审**：传入本片 diff 路径 + `file-map.md`（多片时）+ `contract-brief.md`（超大 diff 时）+ 可选 `--spec` 路径；要求只读查源码核实后输出结构化 Markdown：`[ID][P0|P1|P2][类别][概率][预估行数] 文件:行号 — 标题`、具体触发路径、最小修复建议；无实质问题回 `LGTM`，**严禁凑数**。
+  - **R1 全量初审**：传入本片 diff 路径 + `file-map.md`（多片时）+ `contract-brief.md`（超大 diff 时）+ 可选 `--spec` 路径；要求只读查源码核实后输出结构化 Markdown：`[ID][P0|P1|P2][类别][概率][预估行数] 文件:行号 — 标题`、具体触发路径、最小修复建议；无实质问题回 `LGTM` **并附 3~5 行已核验的关键不变量与源码锚点**（禁无证据纯 `LGTM`，仍严禁凑 `P2`）。
   - **R2+ 增量复审**：**仅传 `r<N-1>-delta.diff` 路径 + `<out_dir>/ledger.md` 路径**；明令只查两件事——① 上轮 `FIXED` 是否修到位；② 修复是否引入新 `P0`/真实 `P1`。**严禁重提 `WONT_FIX`/`ASK_HUMAN`，严禁发散新 `P2`/风格建议**；无新阻塞直接回 `LGTM`。
 - 回收后落盘 `<out_dir>/r<N>-agy.md`、`<out_dir>/r<N>-gpt.md`，不在主控回复中粘贴报告全文。
 

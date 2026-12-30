@@ -36,13 +36,13 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 
 不重叠独立线可并行（**并行 worktree 仅跑编译与单测，共享容器集成测试跨 worktree 严格串行**）；触碰共享热点严格串行。`land` 提示基线落后时不再新开并行批。
 
-1. **编码（隔离 worktree）**：按 `templates/coder-card.md` 写精简任务卡（**禁抄 `impl.md` 段落**，仅列目标、章节引用、范围与 3~5 条反例/不变量），高风险契约 TDD；禁提前 `git commit`；后台派发不轮询；将 `worktree_dir`/会话 ID/`base_sha` 记入 `STATE.md`。
+1. **编码（隔离 worktree）**：按 `templates/coder-card.md` 写精简任务卡（**禁抄 `impl.md` 段落**，仅列目标、章节引用、范围与 3~5 条反例/不变量——**把本批相关的 `pre-impl-hazards` 结论浓缩进这几条不变量，不甩全文路径**），高风险契约 TDD；禁提前 `git commit`；后台派发不轮询；将 `worktree_dir`/会话 ID/`base_sha` 记入 `STATE.md`。
 2. **验收（无菌室）**：**新开独立只读 `reviewer`**（纯静态强制 `--sandbox read-only`，见 `references/ops.md`），按 `templates/reviewer-card.md` 仅传客观输入（`impl.md` 章节、`git diff <base_sha>`、`git status --untracked-files=all`、触及外部契约时 ≤3 行偏离），禁塞编码自述；缺对抗用例入清单交分诊后补写。
 3. **定向修复与换新**：必修项用 ≤30 行索引卡（只列批准编号与 ≤2 行口径补充）发 `fixer`，完成后 `reviewer` 热会话增量复审。子会话过重（`duration_seconds > 1800` 或 `total_tokens > 800000`）原地新开干净会话先读 diff 再续。
 4. **合入与清理**：核验受审 diff 未变与未跟踪清单（语义变动须局部复审）；串行执行 `~/.agents/skills/orchestrator/scripts/worktree.sh land --repo <主仓> --worktree <wt> --message "<msg>"`（落后基线先不传 `--push`，主仓编测后再推；异常见 `references/ops.md`）；同步口径至 `common.md` 并刷新 `STATE.md`。
 5. **整体验收与下游指针**：全部 `land` 后在主仓 `HEAD` 跑全量构测（日志落 `logs/`），新开 1 次只读 `reviewer` 审 `git diff <start_sha>..HEAD`（单批或外层已接管终审时可跳过）。后续**测试用例、L1/L2 与上线文档**归属 `/gpt` 及 `AGENTS.md`。
 - **三项工程验收底线**（编审与分诊共同执行，不设死板行数上限）：
-  - **测试保真度**：纯逻辑用单测；新 Redis Lua、Mongo 唯一/部分索引、多步事务或查询计划契约必用真实容器集成测试证明，禁拿重度 mock 单测冒充。
+  - **测试保真度**：纯逻辑用单测；新 Redis Lua、Mongo 唯一/部分索引、多步事务或查询计划契约必用真实容器集成测试证明，禁拿重度 mock 单测冒充。多宿主同构校验/装配测试优先参数化或共享基类，禁逐宿主整文件复制。
   - **内聚与放大**：服务保持高内聚（防多职责大单体），严查批量/同步路径逐项 N+1 DB/RPC 往返。
   - **诚实测试范围**：过滤跑测（如 `-Dtest`）须如实标明范围，禁称“全量验证”；存量基线失败附基线证据并与新增回归区分。
 
