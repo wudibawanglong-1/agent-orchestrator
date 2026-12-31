@@ -34,7 +34,7 @@ argument-hint: "[coder=agy|gpt|...] [reviewer=gpt|agy|...] [需求与方案]"
 
 ## 三、单批次闭环、工程底线与整体验收
 
-不重叠独立线可并行（**并行 worktree 仅跑编译与单测，共享容器集成测试跨 worktree 严格串行**）；触碰共享热点严格串行。`land` 提示基线落后时不再新开并行批。
+按聚合根/热点类纵向切批（避免多批横向轮流摸同一实体或漏旁路入口）；不重叠独立线可并行，派发前先在 `common.md` 与双方任务卡锁死跨批边界契约（字段、可空性、枚举、错误/权限码等），**并行 worktree 仅跑编译与单测，共享容器集成测试跨 worktree 严格串行**；触碰共享热点严格串行。`land` 提示基线落后时不再新开并行批。
 
 1. **编码（隔离 worktree）**：按 `templates/coder-card.md` 写精简任务卡（**禁抄 `impl.md` 段落**，仅列目标、章节引用、范围与本批真实反例/不变量——**把本批相关的 `pre-impl-hazards` 结论浓缩进不变量，不甩全文路径**），高风险契约 TDD；禁提前 `git commit`；后台派发不轮询；将 `worktree_dir`/会话 ID/`base_sha` 记入 `STATE.md`。
 2. **验收（无菌室）**：**新开独立只读 `reviewer`**（纯静态强制 `--sandbox read-only`，见 `references/ops.md`），按 `templates/reviewer-card.md` 仅传客观输入（`impl.md` 章节、`git diff <base_sha>`、`git status --untracked-files=all`、触及外部契约时准确偏离说明），禁塞编码自述；缺对抗用例入清单交分诊后补写。
