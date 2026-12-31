@@ -44,7 +44,7 @@ DELEGATION_PROMPT
 - **统一临时测试产物交接与三段闭环路径**：跨技能共享的临时产物统一落在 `<test_dir_root>/<deliverable_id>/{context-pack.md,matrix.md,matrix.baseline.md,surefire-reports/,l3-manifest.json}`（默认 `/tmp/flow-test/<deliverable_id>/`，仓库或本地适配规则可覆盖根目录），严禁污染 Git 工作区。同一窗口内连续委派「`$gen-test-case` → L1 集成测试 → L2 环境验证」时，首次用例校验通过即留存冻结快照 `matrix.baseline.md`（仅需求/方案变更或人工确认后刷新），Agy 沿用同一 `<deliverable_id>` 目录把 `context-pack.md`、`matrix.md`、`matrix.baseline.md`、L1 产出的 Surefire 目录及飞书用例文档 URL 串联透传给下一个 GPT，使 L2 直接跑合并 `matrix-report --matrix ... --events ... --l1 ... [--baseline-matrix ...] --require-pass`，并在过泄敏检查（如 `check-leak`）后按需将验收摘要回写飞书用例文档。
 - **L1 / L2 测试与门禁规则（唯一规则归属点）**：
   - 本地 L1 集成测试与 L2 测试环境验证按仓库 `AGENTS.md` / 本地适配技能路由执行；并行跑 L1/L2 前先执行 0-Token 预检与上下文打包，预检阻塞直接回报不拉起执行器；同工作目录禁并行多个 `mvn`，共享测试容器跨 worktree 必须串行；共享测试环境 CI 严禁直接构建个人特性分支（必先合入共享 `test` 分支且禁反向合回）。
-  - **L2 放行判据**：不在此重复定义，统一遵照项目测试适配器及 `/flow` 交付契约（核心原则：`matrix-report --require-pass` 且 `UNKNOWN == 0`、无基线降级/删行；且须同时满足交付内容一致的 `verified_code_sha` 为 `deploy_sha` 祖先、具备将镜像构建记录关联到 `deploy_sha` 的可追溯证据，以及 `verify_service_rollout` 实证在线 Pod 全部 Ready 且单版本无混跑——单凭构建日期或分支 HEAD 位置不足以放行）。
+  - **L2 放行判据**：不在此重复定义，统一遵照项目测试适配器及 `/flow` 交付契约（核心原则：`matrix-report --require-pass` 且 `UNKNOWN == 0`、无基线降级/删行；且须同时满足交付内容一致的 `verified_code_sha` 为 `deploy_sha` 祖先、具备将镜像构建记录关联到 `deploy_sha` 的可追溯证据，以及实时 rollout 校验实证在线 Pod 全部 Ready 且单版本无混跑——单凭构建日期或分支 HEAD 位置不足以放行）。
 - **上线文档与发版前置核查**：路由至本地 release-doc 技能时固定 `--skip-java-hook`、严格只读；**多仓库联动需求支持同时传入额外仓库路径**，合并盘点跨仓 `git diff`、发布顺序与环境配置。
 
 ## 等待与回收
