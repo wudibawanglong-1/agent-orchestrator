@@ -32,10 +32,10 @@ DELEGATION_PROMPT
 ### 关键参数与纪律
 
 1. **沙箱与 Java Quality Hook 控制**：
-   - **纯静态代码审查**强制传 `--sandbox read-only`（脚本自动注入 `SKIP_JAVA_QUALITY_HOOK=1`；由调用方转存 `result_file`）。
+   - **纯静态代码审查**强制传 `--sandbox read-only`（脚本自动注入 `SKIP_JAVA_QUALITY_HOOK=1`；可传 `--save-result <路径>` 由脚本原子落盘）。
    - 凡**只读 L1 验证、L2 环境验证、线上排查、测试用例生成、上线文档核查或非 Java 脚本**，即使因需联网/工具使用 `danger-full-access` 或 `workspace-write`，也**必须显式传 `--skip-java-hook`**，防止 Stop Hook 扫描无关改动并覆盖 `result.txt`。
    - 仅当本轮实际编改 Java 代码/单测时保留 Hook，共享工作区配合 `--hook-files`（或用 `--worktree` 隔离，worktree 内不提前 `git commit`）。
-2. **双输出协议**：可写沙箱的审查/验收/排查任务要求 Codex 将完整报告写入指定绝对路径，`result.txt` 仅留 10～15 行摘要（通过数、P0/P1/P2 计数、报告路径）；`--sandbox read-only` 时严禁要求 Codex 自行写盘，直接由其最终消息（`result_file`）输出完整报告并由调用方落盘。Code Review 必读真实 `git diff` 与源码，不依赖转述。
+2. **双输出协议**：可写沙箱的审查/验收/排查任务要求 Codex 将完整报告写入指定绝对路径，`result.txt` 仅留 10～15 行摘要（通过数、P0/P1/P2 计数、报告路径）；`--sandbox read-only` 时严禁要求 Codex 自行写盘，直接传 `--save-result <目标路径>`（仅 `exit=0` 且非空时原子写入并回显 `saved_result=`）。Code Review 必读真实 `git diff` 与源码，不依赖转述。
 3. **热会话续接与隔离**：同任务增量追问/复审传 `--resume <session_id>`（禁与 `--worktree` 混用，且**严禁复用编码会话充当独立验收审官**）；验收独立 worktree 直接传 `--cwd "$worktree_dir"`。非 Git 目录自动补 `--skip-git-repo-check`。
 
 ## 快捷路由与测试/发布契约

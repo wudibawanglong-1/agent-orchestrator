@@ -30,6 +30,7 @@ skip_git_check="0"
 worktree_name=""
 base_ref="HEAD"
 keep_logs="0"
+save_result=""
 profile="auto"
 tag=""
 
@@ -45,6 +46,7 @@ Options:
   --resume <session_id>     Resume an existing Codex session ID (cannot combine with --worktree)
   --cwd <dir>               Target working directory (default: current directory)
   --out-dir <dir>           Output artifact directory (default: mktemp in TMPDIR)
+  --save-result <path>      Atomically copy result.txt to <path> only on exit=0 and non-empty output
   --prompt-file <path>      File containing delegation prompt
   --timeout <duration>      Optional wall-clock timeout e.g. 20m, 1800s (default: none)
   --skip-java-hook          Disable Java Quality Hook (required for read-only / non-Java / review-only tasks)
@@ -81,6 +83,7 @@ while [[ $# -gt 0 ]]; do
     --resume) require_arg "$1" "$#"; resume_id="$2"; shift 2 ;;
     --cwd) require_arg "$1" "$#"; cwd_dir="$2"; shift 2 ;;
     --out-dir) require_arg "$1" "$#"; out_dir="$2"; shift 2 ;;
+    --save-result) require_arg "$1" "$#"; save_result="$2"; shift 2 ;;
     --prompt-file) require_arg "$1" "$#"; prompt_file="$2"; shift 2 ;;
     --timeout) require_arg "$1" "$#"; timeout_val="$2"; shift 2 ;;
     --skip-java-hook) skip_hook="1"; shift ;;
@@ -110,6 +113,9 @@ else
   mkdir -p "$out_dir"
 fi
 out_dir="$(abspath "$out_dir")"
+if [[ -n "$save_result" ]]; then
+  save_result="$(abspath "$save_result")"
+fi
 
 if [[ -n "$prompt_file" ]]; then
   if [[ ! -f "$prompt_file" ]]; then
@@ -486,6 +492,18 @@ with lock_path.open("a+", encoding="utf-8") as lk:
     finally:
         fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
 PY
+fi
+
+# Atomically persist result.txt to --save-result only on clean non-empty success.
+if [[ -n "$save_result" && "$rc" -eq 0 && -s "$out_dir/result.txt" ]]; then
+  save_dir="$(dirname "$save_result")"
+  mkdir -p "$save_dir"
+  save_tmp="$(mktemp "$save_dir/.save-result.XXXXXX")"
+  if cp "$out_dir/result.txt" "$save_tmp" && mv -f "$save_tmp" "$save_result"; then
+    echo "saved_result=$save_result"
+  else
+    rm -f "$save_tmp"
+  fi
 fi
 
 # Only remove bulky stdout/stderr logs when exit=0 AND result.txt is non-empty.

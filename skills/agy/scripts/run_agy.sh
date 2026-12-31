@@ -26,6 +26,7 @@ hook_files_file=""
 worktree_name=""
 base_ref="HEAD"
 keep_logs="0"
+save_result=""
 
 usage() {
   cat <<'EOF'
@@ -38,6 +39,7 @@ Options:
   --conversation <id>       Resume an existing AGY conversation ID (cannot combine with --worktree)
   --cwd <dir>               Target working directory (default: current directory)
   --out-dir <dir>           Output artifact directory (default: mktemp in TMPDIR)
+  --save-result <path>      Atomically copy result.txt to <path> only on exit=0 and non-empty output
   --prompt-file <path>      File containing delegation prompt
   --timeout <duration>      Optional --print-timeout value (default: none; e.g. 20m)
   --skip-java-hook          Disable Java Quality Hook for this run (default on in plan mode)
@@ -69,6 +71,7 @@ while [[ $# -gt 0 ]]; do
     --conversation) require_arg "$1" "$#"; conversation_id="$2"; shift 2 ;;
     --cwd) require_arg "$1" "$#"; cwd_dir="$2"; shift 2 ;;
     --out-dir) require_arg "$1" "$#"; out_dir="$2"; shift 2 ;;
+    --save-result) require_arg "$1" "$#"; save_result="$2"; shift 2 ;;
     --prompt-file) require_arg "$1" "$#"; prompt_file="$2"; shift 2 ;;
     --timeout) require_arg "$1" "$#"; timeout_val="$2"; shift 2 ;;
     --skip-java-hook) skip_hook="1"; shift ;;
@@ -94,6 +97,9 @@ else
   mkdir -p "$out_dir"
 fi
 out_dir="$(abspath "$out_dir")"
+if [[ -n "$save_result" ]]; then
+  save_result="$(abspath "$save_result")"
+fi
 
 if [[ -n "$prompt_file" ]]; then
   if [[ ! -f "$prompt_file" ]]; then
@@ -363,6 +369,18 @@ if [[ -f "$STATS_BIN" && -f "$out_dir/meta.json" ]]; then
   resumed_flag=()
   [[ -n "$conversation_id" ]] && resumed_flag=(--resumed)
   python3 "$STATS_BIN" record --meta "$out_dir/meta.json" --runner agy ${resumed_flag[@]+"${resumed_flag[@]}"} >/dev/null 2>&1 || true
+fi
+
+# Atomically persist result.txt to --save-result only on clean non-empty success.
+if [[ -n "$save_result" && "$rc" -eq 0 && -s "$out_dir/result.txt" ]]; then
+  save_dir="$(dirname "$save_result")"
+  mkdir -p "$save_dir"
+  save_tmp="$(mktemp "$save_dir/.save-result.XXXXXX")"
+  if cp "$out_dir/result.txt" "$save_tmp" && mv -f "$save_tmp" "$save_result"; then
+    echo "saved_result=$save_result"
+  else
+    rm -f "$save_tmp"
+  fi
 fi
 
 # Only remove bulky raw logs when exit=0 AND result.txt is non-empty.

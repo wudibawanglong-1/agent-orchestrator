@@ -65,7 +65,7 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
 - **双审提示词约束**（精简落盘用 `--prompt-file` 传参）：
   - **R1 全量初审**：传入本片 diff 路径 + `file-map.md`（多片时）+ 可选 `--spec`（或跨片 `contract-brief.md`）；要求只读查源码核实后输出结构化 Markdown：`[ID][P0|P1|P2][类别][概率][预估行数] 文件:行号 — 标题`、具体触发路径、最小修复建议；无实质问题回 `LGTM` **并附简短已核验的关键不变量与源码锚点**（禁无证据纯 `LGTM`，仍严禁凑 `P2`）。
   - **R2+ 增量复审**：**仅传 `r<N-1>-delta.diff` 路径 + `<out_dir>/ledger.md` 路径**；明令只查两件事——① 上轮 `FIXED` 是否修到位；② 修复是否引入新 `P0`/真实 `P1`。无新前提变化时不重提 `WONT_FIX`/`ASK_HUMAN`，禁发散新 `P2`/风格建议；无新阻塞直接回 `LGTM`。
-- 回收后落盘 `<out_dir>/r<N>-agy.md`、`<out_dir>/r<N>-gpt.md`，不在主控回复中粘贴报告全文。
+- 回收结果统一通过 `--save-result <out_dir>/r<N>-agy.md`、`--save-result <out_dir>/r<N>-gpt.md` 自动原子落盘，不在主控回复中粘贴报告全文。
 
 #### Step 2：当前主控独立核实与第一性原理裁决
 
