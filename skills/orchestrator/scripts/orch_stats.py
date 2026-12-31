@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS runs (
     total_tokens INTEGER,
     worktree_used INTEGER DEFAULT 0,
     cwd TEXT,
-    tokens_is_delta INTEGER DEFAULT 0
+    tokens_is_delta INTEGER DEFAULT 0,
+    deliverable_id TEXT,
+    flow_stage TEXT
 );
 """
 
@@ -113,6 +115,10 @@ def connect(db_path: Optional[Path] = None):
     cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
     if "tokens_is_delta" not in cols:
         conn.execute("ALTER TABLE runs ADD COLUMN tokens_is_delta INTEGER DEFAULT 0")
+    if "deliverable_id" not in cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN deliverable_id TEXT")
+    if "flow_stage" not in cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN flow_stage TEXT")
     return conn
 
 
@@ -164,6 +170,8 @@ def cmd_record(meta_path: str, runner: str, resumed: bool, db_path: Optional[Pat
     turns = _opt_int(data.get("num_turns"))
     session_id = str(data.get("conversation_id") or data.get("session_id") or "").strip()
     tokens_is_delta = 1 if runner in ("agy", "claude") else 0
+    deliverable_id = str(data.get("deliverable_id") or os.environ.get("FLOW_DELIVERABLE_ID") or "").strip() or None
+    flow_stage = str(data.get("flow_stage") or os.environ.get("FLOW_STAGE") or "").strip() or None
 
     conn = connect(db_path)
     try:
@@ -180,8 +188,9 @@ def cmd_record(meta_path: str, runner: str, resumed: bool, db_path: Optional[Pat
             INSERT INTO runs (
                 ts, runner, model, effort_or_mode, exit_code, status, session_id,
                 resumed, duration_seconds, num_turns, input_tokens, cache_read_tokens,
-                output_tokens, total_tokens, worktree_used, cwd, tokens_is_delta
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                output_tokens, total_tokens, worktree_used, cwd, tokens_is_delta,
+                deliverable_id, flow_stage
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 int(time.time()),
@@ -201,6 +210,8 @@ def cmd_record(meta_path: str, runner: str, resumed: bool, db_path: Optional[Pat
                 1 if data.get("worktree_dir") else 0,
                 data.get("cwd"),
                 tokens_is_delta,
+                deliverable_id,
+                flow_stage,
             ),
         )
         conn.commit()
@@ -302,6 +313,74 @@ def cmd_summary(limit: int, db_path: Optional[Path] = None):
                 print(f"  {r[0]} | {r[1]:6s} | {r[2] or '-':20s} | {r[3] or '-':18s} | rc={r[4]} | resume={r[5]} | {r[6]:5.1f}s | tok={r[7]:9,d} | {r[8][:12]}")
 
 
+def aggregate_deliverable(deliverable_id: str, db_path: Optional[Path] = None) -> dict:
+    """Aggregate deduplicated tokens and execution duration for a single deliverable_id."""
+    target = resolve_db_path(db_path)
+    empty = {
+        "deliverable_id": deliverable_id,
+        "runs": 0,
+        "sessions": 0,
+        "ok_runs": 0,
+        "failed_runs": 0,
+        "duration_minutes": 0.0,
+        "total_tokens": 0,
+        "agy_tokens": 0,
+        "gpt_tokens": 0,
+        "carbon_tokens": 0,
+    }
+    if not target.is_file():
+        return empty
+    with connect(target) as conn:
+        run_row = conn.execute(
+            """
+            SELECT COUNT(*),
+                   COALESCE(SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN exit_code != 0 OR exit_code IS NULL THEN 1 ELSE 0 END), 0),
+                   ROUND(COALESCE(SUM(duration_seconds), 0) / 60.0, 1)
+            FROM runs
+            WHERE deliverable_id = ?
+            """,
+            (deliverable_id,),
+        ).fetchone()
+        if not run_row or run_row[0] == 0:
+            return empty
+
+        sess_rows = conn.execute(
+            """
+            SELECT runner,
+                   LOWER(COALESCE(MAX(model), '')) AS model_lc,
+                   CASE WHEN session_id IS NOT NULL AND TRIM(session_id) != '' THEN TRIM(session_id) ELSE '__row_' || id END AS sid_key,
+                   CASE
+                       WHEN runner = 'claude' THEN SUM(COALESCE(total_tokens, 0))
+                       ELSE
+                           COALESCE(MAX(CASE WHEN COALESCE(tokens_is_delta, 0) = 0 THEN COALESCE(total_tokens, 0) END), 0)
+                           + COALESCE(SUM(CASE WHEN tokens_is_delta = 1 THEN COALESCE(total_tokens, 0) ELSE 0 END), 0)
+                   END AS tot_tok
+            FROM runs
+            WHERE deliverable_id = ?
+            GROUP BY runner, sid_key
+            """,
+            (deliverable_id,),
+        ).fetchall()
+
+        tot_tok = sum(int(r[3] or 0) for r in sess_rows)
+        agy_tok = sum(int(r[3] or 0) for r in sess_rows if r[0] == "agy")
+        gpt_tok = sum(int(r[3] or 0) for r in sess_rows if r[0] == "gpt")
+        carbon_tok = sum(int(r[3] or 0) for r in sess_rows if "carbon" in (r[1] or ""))
+        return {
+            "deliverable_id": deliverable_id,
+            "runs": int(run_row[0]),
+            "sessions": len(sess_rows),
+            "ok_runs": int(run_row[1]),
+            "failed_runs": int(run_row[2]),
+            "duration_minutes": float(run_row[3] or 0.0),
+            "total_tokens": tot_tok,
+            "agy_tokens": agy_tok,
+            "gpt_tokens": gpt_tok,
+            "carbon_tokens": carbon_tok,
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Orchestrator /tmp SQLite telemetry")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -314,6 +393,10 @@ def main():
     p_sum = sub.add_parser("summary")
     p_sum.add_argument("--limit", type=int, default=15)
 
+    p_del = sub.add_parser("deliverable")
+    p_del.add_argument("deliverable_id")
+    p_del.add_argument("--json", dest="as_json", action="store_true")
+
     p_clr = sub.add_parser("clear")
 
     args = parser.parse_args()
@@ -321,6 +404,16 @@ def main():
         cmd_record(args.meta, args.runner, args.resumed)
     elif args.cmd == "summary":
         cmd_summary(args.limit)
+    elif args.cmd == "deliverable":
+        agg = aggregate_deliverable(args.deliverable_id)
+        if args.as_json:
+            print(json.dumps(agg, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"{agg['deliverable_id']}: runs={agg['runs']} (ok={agg['ok_runs']}, fail={agg['failed_runs']}) "
+                f"min={agg['duration_minutes']:.1f} tok={agg['total_tokens']:,} "
+                f"(agy={agg['agy_tokens']:,}, carbon={agg['carbon_tokens']:,}, gpt={agg['gpt_tokens']:,})"
+            )
     elif args.cmd == "clear":
         target = resolve_db_path()
         for suffix in ("", "-wal", "-shm"):

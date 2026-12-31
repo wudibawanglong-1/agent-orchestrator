@@ -331,6 +331,8 @@ meta = {
     "finished_reason": finished_reason,
     "usage": usage,
     "error": error_msg,
+    "deliverable_id": os.environ.get("FLOW_DELIVERABLE_ID", "").strip() or None,
+    "flow_stage": os.environ.get("FLOW_STAGE", "").strip() or None,
     "result_bytes": result_bytes,
     "result_dir": str(out_dir),
     "result_file": str(result_path),
