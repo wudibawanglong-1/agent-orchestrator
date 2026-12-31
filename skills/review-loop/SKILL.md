@@ -2,7 +2,7 @@
 name: review-loop
 description: >-
   Main-controller orchestrated 1-5 round dual-model code review loop: each round
-  spawns fresh independent read-only `/agy` (Gemini 4 Neon High) and `/gpt`
+  spawns fresh independent read-only `/agy` (Gemini 4 Carbon High) and `/gpt`
   (Codex gpt-6.3-astra medium) reviewers to avoid context pollution, with large-diff
   risk stratification (Tier 1 core vs Tier 2 boilerplate, tests & R100 renames skipped
   by default) and `/flow` headless delivery compatibility. Use whenever the user asks
@@ -50,8 +50,8 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
 
 避免把大改动硬塞给双审导致上下文污染、跨模块失明或主控爆仓：
 1. **Tier 1 / Tier 2 风险分层（由 `review_helper.py` 自动分桶，涉及外部契约/序列化/状态枚举时须人工提级为 Tier 1）**：
-   - **`tier1_chunks`（核心逻辑/事务/并发/MQ/SQL/配置/契约）**：走 `agy` ∥ `gpt` 全新双审精审；
-   - **`tier2_chunks`（纯 DTO/VO/Entity/Enum/Converter 等样板）**：**不混入核心双审**；仅派 **1 次单模型轻审**快扫硬规范，其余在审 Tier 1 核对字段时按需点查。
+   - **`tier1_chunks`（核心逻辑/事务/并发/MQ/SQL/配置/契约）**：走 `agy`（`gemini-4-carbon-high`）∥ `gpt` 全新双审精审；
+   - **`tier2_chunks`（纯 DTO/VO/Entity/Enum/Converter 等样板）**：**不混入核心双审**；仅派 **1 次单模型轻审**（`gemini-4-neon-high`）快扫硬规范，其余按需点查。
 2. **跨片契约上下文**：若已有 `--spec`（如 `impl.md`）直接引用对应章节，**不再重复提炼第三份 `contract-brief.md`**；仅在无 `--spec` 或出现跨片新增契约差异时补精简 `<out_dir>/contract-brief.md`。
 3. **分波次推进（防主控窗口撑爆）**：按依赖顺序分波次审（契约/数据/消费层 → 核心业务编排层），每波次按当前上下文与资源压力控制并发；每波次回收后立即去重核实写入 `ledger.md` 再开下一波次。
 
@@ -59,13 +59,13 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
 
 #### Step 1：并行拉起全新只读双审（`agy` ∥ `gpt`）
 
-- 默认模型：`/agy` 用 `gemini-4-neon-high`（`--mode plan`），`/gpt` 用 `gpt-6.3-astra` `medium`（`--sandbox read-only`；显式指定模型/档位时按 `/agy`、`/gpt` 规范透传）。
-- 统一通过 `~/.agents/skills/agy/scripts/run_agy.sh` 与 `~/.agents/skills/gpt/scripts/run_gpt.sh` **并发后台拉起、等待自然退出（不轮询）**；每轮必须新会话（禁传 `--conversation` / `--resume`）。
+- 默认模型：`/agy` 核心双审（单包或 `tier1_chunks`）用 `gemini-4-carbon-high`（`--mode plan`；`tier2_chunks` 轻审与 Step 3 Fixer 保持 `gemini-4-neon-high` 保障写审异构），`/gpt` 用 `gpt-6.3-astra` `medium`（`--sandbox read-only`；显式指定时按规范透传）。
+- 通过 `~/.agents/skills/agy/scripts/run_agy.sh` 与 `~/.agents/skills/gpt/scripts/run_gpt.sh` **并发后台拉起、等自然退出（禁轮询）**；每轮必开新会话（禁 `--conversation` / `--resume`）。
 - **覆盖门禁**：若任一 Tier 1 分片双模型均失败（0 覆盖），绝不宣布 `PASS`，直接报 `BLOCKED`；单模型失败时须在报告中显式注明降级为单审的实际覆盖范围。
 - **双审提示词约束**（精简落盘用 `--prompt-file` 传参）：
   - **R1 全量初审**：传入本片 diff 路径 + `file-map.md`（多片时）+ 可选 `--spec`（或跨片 `contract-brief.md`）；要求只读查源码核实后输出结构化 Markdown：`[ID][P0|P1|P2][类别][概率][预估行数] 文件:行号 — 标题`、具体触发路径、最小修复建议；无实质问题回 `LGTM` **并附简短已核验的关键不变量与源码锚点**（禁无证据纯 `LGTM`，仍严禁凑 `P2`）。
   - **R2+ 增量复审**：**仅传 `r<N-1>-delta.diff` 路径 + `<out_dir>/ledger.md` 路径**；明令只查两件事——① 上轮 `FIXED` 是否修到位；② 修复是否引入新 `P0`/真实 `P1`。无新前提变化时不重提 `WONT_FIX`/`ASK_HUMAN`，禁发散新 `P2`/风格建议；无新阻塞直接回 `LGTM`。
-- 回收结果统一通过 `--save-result <out_dir>/r<N>-agy.md`、`--save-result <out_dir>/r<N>-gpt.md` 自动原子落盘，不在主控回复中粘贴报告全文。
+- 回收结果统一用 `--save-result <out_dir>/r<N>-agy.md`、`--save-result <out_dir>/r<N>-gpt.md` 原子落盘，不在主控回复粘贴报告全文。
 
 #### Step 2：当前主控独立核实与第一性原理裁决
 
@@ -87,7 +87,7 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
    ```bash
    pre_fix_tree=$(python3 "$HELPER" snapshot | python3 -c "import json,sys; print(json.load(sys.stdin)['tree'])")
    ```
-2. **定向修复**：按上下文完整度、语义风险与修改隔离需求决定由主控直修或委派 `/agy --mode accept-edits`（传批准清单、`DO_NOT_TOUCH` 及 `--hook-files` 白名单）；`--check-cmd` 失败重试允许 Fixer 用 `--conversation` 热续接（计入本阶段收敛判断），下一轮 Reviewer 仍强制全新会话。
+2. **定向修复**：按上下文与隔离需求由主控直修或派 `/agy --mode accept-edits`（默认 `gemini-4-neon-high`，传批准清单、`DO_NOT_TOUCH` 及 `--hook-files`）；`--check-cmd` 失败允许 Fixer `--conversation` 热续接，下轮 Reviewer 仍强制新开。
 3. **编译/门禁校验**：如提供 `--check-cmd`（或改动 Java 生产代码需跑最小模块 `test-compile` / `dev-hooks`），执行并将日志落盘 `<out_dir>/check-r<N>.log`。重试仍失败 → 保留 `<out_dir>`、输出 `pre_fix_tree` 回滚提示并终止（`FUSE` / `BLOCKED`）。
 4. **精确增量与漏修门禁**：
    ```bash
@@ -96,12 +96,12 @@ argument-hint: "[--rounds 1..5] [--base <ref>] [--committed-only] [--spec <path>
      --out "<out_dir>/r<N>-delta.diff"
    ```
    - `untouched_expected_files` 非空 → **禁止静默记为 `FIXED`**，当场补修或说明根因改点后更新账本。
-   - `has_any_change == false` → 停止循环并如实报告；`has_any_change == true` 但 `has_delta == false`（可能含测试文件、锁文件、纯重命名或其他过滤项）→ 核对 `all_changed_files` 确认均属非阻塞低风险变更且 `--check-cmd` 通过后再更新账本并收敛，不向 Reviewer 发送空 delta。
+   - `has_any_change == false` → 停止并如实报告；`has_any_change == true` 但 `has_delta == false`（含测试/锁文件/纯重命名等过滤项）→ 核对 `all_changed_files` 均属非阻塞低风险变更且 `--check-cmd` 通过后更新账本收敛，禁向 Reviewer 发空 delta。
    - 更新 `<out_dir>/ledger.md`，若仍有轮次预算则携 `r<N>-delta.diff` 进入 Round `N+1`；否则按 `FUSE` 收口上报未复验修改。
 
 ## 与 `/flow` 集成契约（无头运行兼容）
 
-当被 `/flow deliver` 的收尾交付（Delivery Tail）拉起时，自动遵循以下边界契约（单窗口互动跑时完全不变）：
+当被 `/flow deliver` 收尾交付拉起时，遵循以下边界契约（单窗交互跑完全不变）：
 - **无头零挂起**：严禁停等交互确认；遇阻塞级 `ASK_HUMAN`（契约/范围冲突）、反复破坏同一不变量不收敛，或轮次耗尽仍有未复验修改，写明现场与 `<out_dir>/ledger.md` 后以 **`FUSE`** 退出；遇工具故障/脏文件重叠/错误空范围/分片 0 覆盖以 **`BLOCKED`** 退出。
 - **现场保护**：同范围续跑复用原 `<out_dir>` 裁决；范围变化时换用新 `--out-dir`，不覆盖上一次未闭合现场。
 - **标准结论回传**：最终报告顶部明确输出 `result: PASS | FUSE | BLOCKED`、`code_changed: true | false`、`initial_tree`、`rounds_run` 与 `<out_dir>` 路径，方便 `/flow` 决定是否重跑构测并 commit/push 刷新 `feature_sha`（或按 4 类停机条件写 Base `blocker`）。

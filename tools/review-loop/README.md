@@ -4,7 +4,8 @@
 
 默认模型与核心机制：
 - **Codex Reviewer**：`gpt-6.3-astra` (`reasoning_effort=medium`)
-- **Gemini Reviewer / Triage / Fixer**：`gemini-4-neon-high`
+- **Gemini Reviewer**：`gemini-4-carbon-high`（只读异构终审，支持 `--agy-review-model` 覆盖）
+- **Gemini Triage / Fixer**：`gemini-4-neon-high`（支持 `--agy-model` 覆盖）
 - **默认循环轮次**：`3` 轮（支持 `-n` / `--rounds` / `--max-rounds` 覆盖；`/orchestrator` 跑完后做最终全分支终审推荐 `--rounds 2`）
 - **大 Diff 自动分片并行 + 全局文件地图**：默认跳过测试文件（如需评审加 `--include-tests`）及二进制/锁文件；改动超过 `1200` 行或 `40,000` 字符时自动按目录模块分片并行评审（每模型默认并发 `3` 片），每片附带全分支变更文件地图用于跨模块核对；任意分片 0 覆盖时拒绝宣布 LGTM 并返回非 0 退出码
 - **Java Hook 精准控制**：只读 Reviewer 与 Triage 自动注入 `SKIP_JAVA_QUALITY_HOOK=1`（防止拦截只读评审或覆盖 Codex JSON 输出）；Fixer 自动按批准修改清单传入 `JAVA_QUALITY_HOOK_FILES` 白名单（重试时自动扩展到新改动的关联 Java 文件）

@@ -247,9 +247,14 @@ def parse_args() -> argparse.Namespace:
         help="启用的 Reviewer，逗号分隔，可选 codex,gemini（默认 codex,gemini）",
     )
     parser.add_argument(
+        "--agy-review-model",
+        default="gemini-4-carbon-high",
+        help="agy 只读 Reviewer 使用的 Gemini 模型 ID（默认 gemini-4-carbon-high，写审异构）",
+    )
+    parser.add_argument(
         "--agy-model",
         default="gemini-4-neon-high",
-        help="agy 使用的 Gemini 模型 ID（默认 gemini-4-neon-high）",
+        help="agy Triage / Fixer 使用的 Gemini 模型 ID（默认 gemini-4-neon-high）",
     )
     parser.add_argument(
         "--codex-model",
@@ -418,7 +423,8 @@ def main() -> int:
     log(f"初始变更统计（相对 {base_label}）: +{added} / -{deleted} 行")
     log(
         f"本次配置: reviewers={reviewers}, codex={args.codex_model}({args.codex_effort}), "
-        f"gemini={args.agy_model}, max_rounds={args.max_rounds}, dry_run={args.dry_run}, "
+        f"gemini_review={args.agy_review_model}, gemini_fix={args.agy_model}, "
+        f"max_rounds={args.max_rounds}, dry_run={args.dry_run}, "
         f"committed_only={args.committed_only}"
     )
     if args.keep_logs:
@@ -631,7 +637,7 @@ def _execute_loop(
                     prompt_text,
                     review_schema,
                     ("summary", "findings"),
-                    args.agy_model,
+                    args.agy_review_model,
                     "gemini",
                     args.timeout,
                 )
